@@ -4,11 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Location, MeetupDetail } from "@/types/meetup";
 
-const api = vi.hoisted(() => ({ search: vi.fn(), create: vi.fn(), details: vi.fn() }));
+const api = vi.hoisted(() => ({ search: vi.fn(), create: vi.fn() }));
 vi.mock("@/components/language-provider", () => ({ useLanguage: () => ({ language: "ja", locale: "ja-JP" }) }));
 vi.mock("@/services/meetup-repository", () => ({
   searchPlaces: api.search, createPlanItem: api.create, updatePlanItem: vi.fn(), deletePlanItem: vi.fn(),
-  reorderPlanItems: vi.fn(), setPlanItemStatus: vi.fn(), completeMeetup: vi.fn(), cancelMeetup: vi.fn(), getPlaceDetails: api.details,
+  reorderPlanItems: vi.fn(), setPlanItemStatus: vi.fn(), completeMeetup: vi.fn(), cancelMeetup: vi.fn(),
 }));
 import { PlaceMapPreview } from "@/components/place-map-preview";
 import { EventPlanPanel } from "@/components/event-plan-panel";
@@ -24,7 +24,7 @@ let root: Root;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubEnv("NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY", "test-browser-key");
-  api.search.mockResolvedValue([place]); api.create.mockResolvedValue({}); api.details.mockResolvedValue({ placeId: place.placeId, name: place.name, category: "カフェ", rating: 4.3, ratingCount: 214, priceLevel: "PRICE_LEVEL_MODERATE", openNow: true, weekdayDescriptions: ["月曜日: 10:00～20:00"], phoneNumber: "03-1234-5678", websiteUri: "https://example.test/no4" }); vi.clearAllMocks();
+  api.search.mockResolvedValue([place]); api.create.mockResolvedValue({}); vi.clearAllMocks();
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
 });
 afterEach(async () => { await act(() => root.unmount()); container.remove(); vi.unstubAllEnvs(); });
@@ -81,16 +81,6 @@ describe("selected-place Google Maps previews", () => {
     await render(<PlaceMapPreview place={{ ...place, placeId: 'new-place', name: 'New cafe' }} />);
     expect(new URL(container.querySelector('iframe')!.src).searchParams.get('q')).toBe('place_id:new-place');
     expect(container.textContent).not.toContain('No.4');
-  });
-  it("loads changing restaurant information only after a person asks for it", async () => {
-    await render(<PlaceMapPreview place={place} />);
-    expect(api.details).not.toHaveBeenCalled();
-    await act(async () => container.querySelector<HTMLButtonElement>('.place-details .text-button')!.click());
-    await act(async () => {});
-    expect(api.details).toHaveBeenCalledWith(place.placeId);
-    expect(container.textContent).toContain('★ 4.3 (214)');
-    expect(container.textContent).toContain('営業中');
-    expect(container.querySelector('a[href="tel:03-1234-5678"]')).not.toBeNull();
   });
   it("only previews a selected search result and removes it when the query changes", async () => {
     await render(<EventPlanPanel meetupId="plan" detail={detail} isHost />);

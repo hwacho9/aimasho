@@ -804,23 +804,6 @@ export const searchPlaces = onCall(async (request) => {
   }
 });
 
-/** Loads fresh venue metadata on demand without storing changeable business data
- * in a meetup. All calls use the server-only Places key. */
-export const getPlaceDetails = onCall(async (request) => {
-  requireUid(request.auth?.uid);
-  const placeId = requireString(request.data?.placeId, "placeId", 256);
-  try {
-    return { place: await getMapsProvider().getPlaceDetails(placeId) };
-  } catch (caught) {
-    const message = caught instanceof Error ? caught.message : "Unknown Places API error.";
-    console.error("getPlaceDetails failed", { message });
-    if (message.startsWith("Google Places details request failed")) {
-      throw new HttpsError("failed-precondition", "Google Places venue details are unavailable. Check the server key, billing, and Places API settings.");
-    }
-    throw caught;
-  }
-});
-
 export const saveOrigin = onCall(async (request) => {
   const uid = requireUid(request.auth?.uid);
   const meetupId = requireString(request.data?.meetupId, "meetupId", 128);

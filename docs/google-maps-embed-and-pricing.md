@@ -2,20 +2,19 @@
 
 갱신일: 2026-09-12 (Google Maps Platform 글로벌 USD 가격표 기준)
 
-이 문서는 aimasho의 장소 검색, 장소 상세 정보, 웹 지도 미리보기의 키 분리와 비용을 설명한다. API 키 값·Firebase 키·FCM 토큰은 문서나 Git에 기록하지 않는다.
+이 문서는 aimasho의 장소 검색과 웹 지도 미리보기의 키 분리와 비용을 설명한다. API 키 값·Firebase 키·FCM 토큰은 문서나 Git에 기록하지 않는다.
 
 ## 현재 동작
 
 | 사용자가 하는 일 | aimasho의 호출 | 현재 과금 범주 |
 | --- | --- | --- |
 | 장소 검색 버튼 선택 | Places API (New) `places:searchText` | Places API Text Search Pro |
-| `평점·영업시간 보기` 선택 | Places API (New) Place Details | Places API Place Details Enterprise |
 | 장소 카드의 Google 지도 보기 | Maps Embed API iframe | Embed (무료) |
 | 출발 경로 계산 | Routes API `computeRoutes` | Compute Routes Essentials 예정 |
 
-출발 경로 계산은 현재 화면에서 비활성화되어 있으므로 일반 사용 흐름으로는 Routes API 요청이 발생하지 않는다. 장소 상세 정보는 카드가 열릴 때 자동 호출하지 않고, 사용자가 상세 버튼을 누른 경우에만 서버에서 조회한다.
+출발 경로 계산은 현재 화면에서 비활성화되어 있으므로 일반 사용 흐름으로는 Routes API 요청이 발생하지 않는다. 장소 카드는 이름·주소·지도·외부 Google Maps 링크만 표시하며, Place Details API는 호출하지 않는다.
 
-장소 검색은 `id`, `displayName`, `formattedAddress`, `location`만 요청한다. 장소 상세는 평점·현재/정규 영업시간·가격대·전화·웹사이트를 제공하기 위해 Enterprise 필드를 요청한다. 사진·리뷰·생성형 요약 같은 Enterprise + Atmosphere 필드는 요청하지 않는다.
+장소 검색은 `id`, `displayName`, `formattedAddress`, `location`만 요청한다. 평점·영업시간·전화·사진·리뷰 같은 Place Details 필드는 사용하지 않는다.
 
 ## Maps Embed API 설정
 
@@ -59,15 +58,13 @@ Maps Embed API는 iframe을 통해 웹에 Google 지도를 표시하는 용도�
 | --- | ---: | ---: |
 | Maps Embed | 무제한 | $0 |
 | Places API Text Search Pro | 5,000 | $32 / 1,000 |
-| Places API Place Details Enterprise | 1,000 | $20 / 1,000 |
 | Routes: Compute Routes Essentials | 10,000 | $5 / 1,000 |
 
-예를 들어 한 달에 장소 검색 10,000회와 장소 상세 조회 3,000회가 있으면 지도 표시와 경로 계산을 제외한 예상 사용료는 다음과 같다.
+예를 들어 한 달에 장소 검색 10,000회가 있으면 지도 표시와 경로 계산을 제외한 예상 사용료는 다음과 같다.
 
 ```text
 Text Search:    (10,000 - 5,000) / 1,000 × $32 = $160
-Place Details:  ( 3,000 - 1,000) / 1,000 × $20 =  $40
-합계: 약 $200 / 월 (세금 제외)
+합계: 약 $160 / 월 (세금 제외)
 ```
 
 지도 iframe은 이 계산에 비용을 더하지 않는다. 다만 Maps Embed API도 유효한 API 키와 Billing 계정은 필요하다.
@@ -77,11 +74,10 @@ Place Details:  ( 3,000 - 1,000) / 1,000 × $20 =  $40
 Google Cloud Console의 **Billing → Reports**에서 프로젝트 `aimasho`를 선택하고 다음 SKU를 각각 확인한다.
 
 - `Places API Text Search Pro`
-- `Places API Place Details Enterprise`
 - `Routes: Compute Routes Essentials`
 - `Embed` (비용은 $0으로 표시될 수 있음)
 
-처음에는 Billing 예산 알림을 $10, $30, $100처럼 단계적으로 만든다. 예산 알림은 비용을 자동으로 차단하지 않으므로, 비용 상한이 꼭 필요하면 API별 할당량과 사용 흐름도 함께 관리해야 한다. Places 상세 버튼을 자동 조회로 바꾸거나 사진·리뷰를 추가하기 전에는 이 문서의 SKU 등급을 다시 확인한다.
+처음에는 Billing 예산 알림을 $10, $30, $100처럼 단계적으로 만든다. 예산 알림은 비용을 자동으로 차단하지 않으므로, 비용 상한이 꼭 필요하면 API별 할당량과 사용 흐름도 함께 관리해야 한다. 나중에 평점·영업시간·사진·리뷰를 추가하려면 Place Details의 필드별 SKU를 다시 확인한다.
 
 ## 공식 자료
 

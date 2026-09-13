@@ -296,15 +296,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--coral); box-shad
 .place-map-preview .place-map-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .place-map-attribution { margin: 5px 0 0; color: var(--muted); font-size: 10px; }
 .place-map-attribution a { color: inherit; }
-.place-details { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
-.place-details-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 13px; }
-.place-details-heading span { border-radius: 999px; background: #f2eee9; padding: 3px 7px; color: var(--muted); font-size: 10px; font-weight: 700; }
-.place-details-grid { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; color: #675951; font-size: 12px; line-height: 1.5; }
-.place-details-grid > span,.place-details-grid > a { border-radius: 999px; background: #fff; padding: 5px 8px; color: inherit; text-decoration: none; }
-.place-details-grid > a { color: var(--coral); font-weight: 800; }
-.place-details-grid > span.open { background: #eaf8ef; color: #397d58; font-weight: 800; }
-.place-details-grid > span.closed { background: #fff0ee; color: #b85045; font-weight: 800; }
-.place-details-grid > small { color: var(--muted); font-size: 10px; }
 .place-hours { width: 100%; color: var(--muted); font-size: 11px; }
 .place-hours summary { cursor: pointer; color: var(--coral); font-weight: 800; }
 .place-hours ul { display: grid; gap: 3px; margin: 7px 0 0; padding-left: 18px; }

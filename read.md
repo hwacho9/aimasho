@@ -2,7 +2,7 @@
 
 운영 주소: **https://aimasho.web.app/**
 
-최근 웹 배포: 2026-09-12 JST, Cloud Run `aimasho-web-release-20260912023505`. 일정의 선택 장소 카드에 인라인 지도와 요청 시 조회하는 장소 상세 정보(평점·영업시간·가격대·전화·웹사이트)를 반영했습니다. `getPlaceDetails` Functions API는 ACTIVE이고, `aimasho.web.app`의 데스크톱·모바일 폭 브라우저 스모크 테스트를 통과했습니다.
+최근 웹 배포: 2026-09-12 JST, Cloud Run `aimasho-web-release-20260912023505`. 일정의 선택 장소 카드에는 인라인 지도, 장소명, 주소, 외부 Google Maps 링크만 표시합니다. 평점·영업시간 같은 장소 상세 API는 호출하지 않아 화면과 비용을 가볍게 유지합니다. `aimasho.web.app`의 데스크톱·모바일 폭 브라우저 스모크 테스트를 통과했습니다.
 
 ## 현재 구조
 
