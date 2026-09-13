@@ -2,7 +2,13 @@ FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
-RUN npm ci
+# npm's package CDN can occasionally return a transient 409 for an individual
+# tarball. Retry the clean, lockfile-pinned install inside the same build step.
+RUN for attempt in 1 2 3 4; do \
+      npm ci && exit 0; \
+      if [ "$attempt" -lt 4 ]; then sleep $((attempt * 5)); fi; \
+    done; \
+    exit 1
 COPY . .
 ENV AIMASHO_CLOUD_RUN=true
 RUN npm run build
