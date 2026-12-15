@@ -1,0 +1,836 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		040734911EAD94CD3113CBFD /* DiaryEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E623D1BCE4F89A9FFCCDDD /* DiaryEditors.swift */; };
+		14B82035B6A6692756A85FE7 /* PrintRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92688572417E484504306F4 /* PrintRecipe.swift */; };
+		15C419AECF12774177170732 /* DiaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18985FD781AA72779521B047 /* DiaryStore.swift */; };
+		225D06B553218A5F59DD7E39 /* DiaryEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E623D1BCE4F89A9FFCCDDD /* DiaryEditors.swift */; };
+		2978B1059E894218512EA1C2 /* PrintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4275D8692ED81D8BC8480135 /* PrintTests.swift */; };
+		31B108542A912934DEC14755 /* Plan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58CC20BF174D07EF7B63F73 /* Plan.swift */; };
+		3C9C4A9CA058A4018645A742 /* Proposal.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19CD112F008290D2A600CA1 /* Proposal.swift */; };
+		40251BCA89A9082963C94BFC /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B1B8873229FEC4B8F35597C0 /* InfoPlist.strings */; };
+		4547FA43CFFF594BB38D96B7 /* PlannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 591F792BD1AEDE80CB59FE7A /* PlannerView.swift */; };
+		481A9862EEDE66906DD5EC93 /* MacIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 3C5190C8EF4E9AA00D885A92 /* MacIcon.icns */; };
+		4B14A4E8F3CCA1C682A1B4C5 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0E3291044E8382894F6B83 /* LibraryView.swift */; };
+		4B78890B760E9920BAD3EFCA /* PhotoInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2DF30D2211059D89587F470 /* PhotoInputView.swift */; };
+		4BE4B334CE081B1384C7F045 /* PhotoInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2DF30D2211059D89587F470 /* PhotoInputView.swift */; };
+		5562DC6BBA64D2F897B0665E /* Samples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED1BF2C5F1D486B8BAF8285 /* Samples.swift */; };
+		55C5E0652C434F921C8EF5E2 /* PhotoFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58FF2669F8FA9E6FE4C06A2A /* PhotoFiles.swift */; };
+		58BDC3C60BC2EE8EE812AA9A /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6536F7DFEC3DCECB903A0F /* Design.swift */; };
+		5DCE4E587AAF466A5556EE7C /* PlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91DF9AC903652D83067829D /* PlanTests.swift */; };
+		63D17DEAF2439AB03B0C2E8B /* Diary.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB97091D92109D48B47C5100 /* Diary.swift */; };
+		76250D838111B990BFD2E7A2 /* DiaryFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C4AB8EB8405DAE100CE02AC /* DiaryFlowTests.swift */; };
+		7A7C324E49E9DFEF451529EA /* PrintRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92688572417E484504306F4 /* PrintRecipe.swift */; };
+		82B974AD0AA87283023A8970 /* DiaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18985FD781AA72779521B047 /* DiaryStore.swift */; };
+		86E99E5FF6CFADA71179980B /* BookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E023456AC0193F3104C337F6 /* BookView.swift */; };
+		87ADFBAF807B959ED461FE51 /* PhotoFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58FF2669F8FA9E6FE4C06A2A /* PhotoFiles.swift */; };
+		90734E7331FF57680D13B29A /* PhotoImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E73E68D8A27878BB140D8D /* PhotoImportTests.swift */; };
+		9FF9A772B5157E8C94A84C8D /* Proposal.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19CD112F008290D2A600CA1 /* Proposal.swift */; };
+		A184C50FF564EDF66A0805FB /* AimashoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C659C2A562DA3243FF359E0 /* AimashoApp.swift */; };
+		A753F44851F25643741C26B3 /* BookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E023456AC0193F3104C337F6 /* BookView.swift */; };
+		A92C771A009B648C79C9A98D /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D1853773984A58CDAC52D33 /* Language.swift */; };
+		AB73FA870E5E9CA090273F6D /* DiaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F520273A45EE64D6BFFE55 /* DiaryTests.swift */; };
+		AE8C98A1B9FAE8E48CC0FA34 /* Plan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58CC20BF174D07EF7B63F73 /* Plan.swift */; };
+		AEC342502FA038A809EA1BA5 /* BallotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAAAB944A2F47CD88F760A9F /* BallotView.swift */; };
+		B05ABD5BC41F99EB071E76C9 /* Diary.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB97091D92109D48B47C5100 /* Diary.swift */; };
+		B7892F71CB5788E793260009 /* PlannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 591F792BD1AEDE80CB59FE7A /* PlannerView.swift */; };
+		B7F5CE71740C45D62EE195FC /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B1B8873229FEC4B8F35597C0 /* InfoPlist.strings */; };
+		B811998452C8D9890EC915CD /* BallotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAAAB944A2F47CD88F760A9F /* BallotView.swift */; };
+		B821BDCC8E9E6166A9433C5E /* PlanDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DD058CD9B11C26D4CDC4432 /* PlanDay.swift */; };
+		B9D97AF6142562A1C3132A72 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0E3291044E8382894F6B83 /* LibraryView.swift */; };
+		BCE274D89DBDD73E1EDDFDFF /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6536F7DFEC3DCECB903A0F /* Design.swift */; };
+		CEBBA8CD654F86E5207802A6 /* Resources in Resources */ = {isa = PBXBuildFile; fileRef = 448999CC159BFC75338608D6 /* Resources */; };
+		D085F1AD4A6C91FAEA86FCA9 /* Scrapbook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD9CBA9E0D535BC028B9BE5 /* Scrapbook.swift */; };
+		D33023DF2C194F8323EE0358 /* Resources in Resources */ = {isa = PBXBuildFile; fileRef = 448999CC159BFC75338608D6 /* Resources */; };
+		D3B126EC5D46943A14463BA5 /* Scrapbook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD9CBA9E0D535BC028B9BE5 /* Scrapbook.swift */; };
+		D4173054C5E3F856BAE9D0D8 /* DiaryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8869B227208E372BDB04AE /* DiaryPage.swift */; };
+		D49A210B6F7D582AA9129A59 /* ExportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8E06F57B874D03B507403A /* ExportViews.swift */; };
+		DA4C6D695CA8C7022E53BEC5 /* PlanDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DD058CD9B11C26D4CDC4432 /* PlanDay.swift */; };
+		E08458A91C339D9EB2491A29 /* ExportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8E06F57B874D03B507403A /* ExportViews.swift */; };
+		E6F5511AD1051C64901072BB /* AimashoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C659C2A562DA3243FF359E0 /* AimashoApp.swift */; };
+		EE952F40F134363541602891 /* Samples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED1BF2C5F1D486B8BAF8285 /* Samples.swift */; };
+		F0A0B2B577ACB7C82010DC7F /* AppIcon.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 77555A10A2C27392A867ACE8 /* AppIcon.xcassets */; };
+		F237A142B6BCFF1C9231B680 /* DiaryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8869B227208E372BDB04AE /* DiaryPage.swift */; };
+		F24313FAD8F0A43D1E7FEF16 /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D1853773984A58CDAC52D33 /* Language.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		2707E397021AC0D4E2B307AA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 82AF2A8A2FDB05C700A7630F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B4C53C9AF5434FA4F5F9E42D;
+			remoteInfo = Aimasho;
+		};
+		F19C28DC9FA3ED7F8A6B97DD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 82AF2A8A2FDB05C700A7630F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B4C53C9AF5434FA4F5F9E42D;
+			remoteInfo = Aimasho;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0717AA39D490153F14DC9048 /* AimashoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AimashoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0C4AB8EB8405DAE100CE02AC /* DiaryFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryFlowTests.swift; sourceTree = "<group>"; };
+		0ED1BF2C5F1D486B8BAF8285 /* Samples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Samples.swift; sourceTree = "<group>"; };
+		18985FD781AA72779521B047 /* DiaryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryStore.swift; sourceTree = "<group>"; };
+		26BC48DD21DE695E06DBEE6C /* AimashoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AimashoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		2C659C2A562DA3243FF359E0 /* AimashoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AimashoApp.swift; sourceTree = "<group>"; };
+		3C5190C8EF4E9AA00D885A92 /* MacIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = MacIcon.icns; sourceTree = "<group>"; };
+		4275D8692ED81D8BC8480135 /* PrintTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintTests.swift; sourceTree = "<group>"; };
+		448999CC159BFC75338608D6 /* Resources */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Resources; path = Aimasho/Resources; sourceTree = SOURCE_ROOT; };
+		58FF2669F8FA9E6FE4C06A2A /* PhotoFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoFiles.swift; sourceTree = "<group>"; };
+		591F792BD1AEDE80CB59FE7A /* PlannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerView.swift; sourceTree = "<group>"; };
+		6C6536F7DFEC3DCECB903A0F /* Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Design.swift; sourceTree = "<group>"; };
+		77555A10A2C27392A867ACE8 /* AppIcon.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = AppIcon.xcassets; sourceTree = "<group>"; };
+		7DD058CD9B11C26D4CDC4432 /* PlanDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanDay.swift; sourceTree = "<group>"; };
+		7F8869B227208E372BDB04AE /* DiaryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryPage.swift; sourceTree = "<group>"; };
+		83E623D1BCE4F89A9FFCCDDD /* DiaryEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryEditors.swift; sourceTree = "<group>"; };
+		8BD9CBA9E0D535BC028B9BE5 /* Scrapbook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Scrapbook.swift; sourceTree = "<group>"; };
+		8D1853773984A58CDAC52D33 /* Language.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Language.swift; sourceTree = "<group>"; };
+		93908FDCD930422E52A98343 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		9940D490C25BAF9A488AD344 /* AimashoMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AimashoMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9A8E06F57B874D03B507403A /* ExportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportViews.swift; sourceTree = "<group>"; };
+		A91DF9AC903652D83067829D /* PlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanTests.swift; sourceTree = "<group>"; };
+		BD51978CF5F8EB078608AB38 /* Aimasho.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Aimasho.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C3F520273A45EE64D6BFFE55 /* DiaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryTests.swift; sourceTree = "<group>"; };
+		CA0E3291044E8382894F6B83 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		D2E73E68D8A27878BB140D8D /* PhotoImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImportTests.swift; sourceTree = "<group>"; };
+		D92688572417E484504306F4 /* PrintRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintRecipe.swift; sourceTree = "<group>"; };
+		DAAAB944A2F47CD88F760A9F /* BallotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BallotView.swift; sourceTree = "<group>"; };
+		E023456AC0193F3104C337F6 /* BookView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookView.swift; sourceTree = "<group>"; };
+		E19CD112F008290D2A600CA1 /* Proposal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Proposal.swift; sourceTree = "<group>"; };
+		E2DF30D2211059D89587F470 /* PhotoInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoInputView.swift; sourceTree = "<group>"; };
+		EB97091D92109D48B47C5100 /* Diary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diary.swift; sourceTree = "<group>"; };
+		F58CC20BF174D07EF7B63F73 /* Plan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plan.swift; sourceTree = "<group>"; };
+		FAD3A13DC29761F43F4D9A26 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		370FA4EC4DE7D655C7AD8210 = {
+			isa = PBXGroup;
+			children = (
+				F9F0C15D1AD0305B428690A5 /* Aimasho */,
+				A6DA20726C2CECC890A36D90 /* AimashoTests */,
+				96D27B445D92E2F418DC7168 /* AimashoUITests */,
+				4FC44E1FD0E2023291D36C10 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		414F6FCAEEC6D351C415281D /* Planner */ = {
+			isa = PBXGroup;
+			children = (
+				DAAAB944A2F47CD88F760A9F /* BallotView.swift */,
+				F58CC20BF174D07EF7B63F73 /* Plan.swift */,
+				7DD058CD9B11C26D4CDC4432 /* PlanDay.swift */,
+				591F792BD1AEDE80CB59FE7A /* PlannerView.swift */,
+				E19CD112F008290D2A600CA1 /* Proposal.swift */,
+			);
+			path = Planner;
+			sourceTree = "<group>";
+		};
+		4FC44E1FD0E2023291D36C10 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BD51978CF5F8EB078608AB38 /* Aimasho.app */,
+				9940D490C25BAF9A488AD344 /* AimashoMac.app */,
+				26BC48DD21DE695E06DBEE6C /* AimashoTests.xctest */,
+				0717AA39D490153F14DC9048 /* AimashoUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		59029E623C4A3864494D3DCD /* Diary */ = {
+			isa = PBXGroup;
+			children = (
+				E023456AC0193F3104C337F6 /* BookView.swift */,
+				83E623D1BCE4F89A9FFCCDDD /* DiaryEditors.swift */,
+				7F8869B227208E372BDB04AE /* DiaryPage.swift */,
+				8BD9CBA9E0D535BC028B9BE5 /* Scrapbook.swift */,
+			);
+			path = Diary;
+			sourceTree = "<group>";
+		};
+		6DD11E94FC86F5416F3FD290 /* Exports */ = {
+			isa = PBXGroup;
+			children = (
+				9A8E06F57B874D03B507403A /* ExportViews.swift */,
+				D92688572417E484504306F4 /* PrintRecipe.swift */,
+			);
+			path = Exports;
+			sourceTree = "<group>";
+		};
+		864301372AF49972F4AB89FF /* App */ = {
+			isa = PBXGroup;
+			children = (
+				2C659C2A562DA3243FF359E0 /* AimashoApp.swift */,
+				6C6536F7DFEC3DCECB903A0F /* Design.swift */,
+				18985FD781AA72779521B047 /* DiaryStore.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		96D27B445D92E2F418DC7168 /* AimashoUITests */ = {
+			isa = PBXGroup;
+			children = (
+				0C4AB8EB8405DAE100CE02AC /* DiaryFlowTests.swift */,
+			);
+			path = AimashoUITests;
+			sourceTree = "<group>";
+		};
+		A2997CB9B38939AF1C606FB7 /* Localizable */ = {
+			isa = PBXGroup;
+			children = (
+				B1B8873229FEC4B8F35597C0 /* InfoPlist.strings */,
+			);
+			path = Localizable;
+			sourceTree = "<group>";
+		};
+		A5E2AE203B5FA221047D558C /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				CA0E3291044E8382894F6B83 /* LibraryView.swift */,
+			);
+			path = Library;
+			sourceTree = "<group>";
+		};
+		A6DA20726C2CECC890A36D90 /* AimashoTests */ = {
+			isa = PBXGroup;
+			children = (
+				C3F520273A45EE64D6BFFE55 /* DiaryTests.swift */,
+				D2E73E68D8A27878BB140D8D /* PhotoImportTests.swift */,
+				A91DF9AC903652D83067829D /* PlanTests.swift */,
+				4275D8692ED81D8BC8480135 /* PrintTests.swift */,
+			);
+			path = AimashoTests;
+			sourceTree = "<group>";
+		};
+		CD99410AF7849B6FF916B412 /* Media */ = {
+			isa = PBXGroup;
+			children = (
+				58FF2669F8FA9E6FE4C06A2A /* PhotoFiles.swift */,
+				E2DF30D2211059D89587F470 /* PhotoInputView.swift */,
+			);
+			path = Media;
+			sourceTree = "<group>";
+		};
+		E58ED3DF5123B758E1E75E36 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				3C5190C8EF4E9AA00D885A92 /* MacIcon.icns */,
+				A2997CB9B38939AF1C606FB7 /* Localizable */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		F643229FA0740047B1EB6163 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				EB97091D92109D48B47C5100 /* Diary.swift */,
+				8D1853773984A58CDAC52D33 /* Language.swift */,
+				0ED1BF2C5F1D486B8BAF8285 /* Samples.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		F9F0C15D1AD0305B428690A5 /* Aimasho */ = {
+			isa = PBXGroup;
+			children = (
+				77555A10A2C27392A867ACE8 /* AppIcon.xcassets */,
+				448999CC159BFC75338608D6 /* Resources */,
+				864301372AF49972F4AB89FF /* App */,
+				F643229FA0740047B1EB6163 /* Core */,
+				59029E623C4A3864494D3DCD /* Diary */,
+				6DD11E94FC86F5416F3FD290 /* Exports */,
+				A5E2AE203B5FA221047D558C /* Library */,
+				CD99410AF7849B6FF916B412 /* Media */,
+				414F6FCAEEC6D351C415281D /* Planner */,
+				E58ED3DF5123B758E1E75E36 /* Support */,
+			);
+			path = Aimasho;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		61FC6CA1D226F9553E4B179C /* AimashoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 694B23EC125FC2EAE858FFC5 /* Build configuration list for PBXNativeTarget "AimashoUITests" */;
+			buildPhases = (
+				8B2142ABF9BD1FD4505C9567 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6E22DD6562B27B27DDB1413C /* PBXTargetDependency */,
+			);
+			name = AimashoUITests;
+			packageProductDependencies = (
+			);
+			productName = AimashoUITests;
+			productReference = 0717AA39D490153F14DC9048 /* AimashoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		71CC1FDA3FEB36DC0AC5A730 /* AimashoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E35CD58CCB9EB566AD9B3950 /* Build configuration list for PBXNativeTarget "AimashoTests" */;
+			buildPhases = (
+				CC5B506513887891B8321636 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F6AA4C321D2C4804E5907375 /* PBXTargetDependency */,
+			);
+			name = AimashoTests;
+			packageProductDependencies = (
+			);
+			productName = AimashoTests;
+			productReference = 26BC48DD21DE695E06DBEE6C /* AimashoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		B4C53C9AF5434FA4F5F9E42D /* Aimasho */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3FFF0AA23C365E80FDAA12B0 /* Build configuration list for PBXNativeTarget "Aimasho" */;
+			buildPhases = (
+				4ABDE7F28FD5DD0A95AFDDA0 /* Sources */,
+				D15744CAE6EBA7AF03EA3BD6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Aimasho;
+			packageProductDependencies = (
+			);
+			productName = Aimasho;
+			productReference = BD51978CF5F8EB078608AB38 /* Aimasho.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C1A98AB1127A83CB3CB459F9 /* AimashoMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C6FBE95C2C2CF99429F50467 /* Build configuration list for PBXNativeTarget "AimashoMac" */;
+			buildPhases = (
+				B4C00598CA2E2302D61D5899 /* Sources */,
+				ADE28D72A3210659F8A7EFBA /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AimashoMac;
+			packageProductDependencies = (
+			);
+			productName = AimashoMac;
+			productReference = 9940D490C25BAF9A488AD344 /* AimashoMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		82AF2A8A2FDB05C700A7630F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					61FC6CA1D226F9553E4B179C = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = B4C53C9AF5434FA4F5F9E42D;
+					};
+					71CC1FDA3FEB36DC0AC5A730 = {
+						ProvisioningStyle = Automatic;
+					};
+					B4C53C9AF5434FA4F5F9E42D = {
+						ProvisioningStyle = Automatic;
+					};
+					C1A98AB1127A83CB3CB459F9 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 3132CA52D1F9C87751EA2B8D /* Build configuration list for PBXProject "Aimasho" */;
+			developmentRegion = ko;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				ja,
+				ko,
+			);
+			mainGroup = 370FA4EC4DE7D655C7AD8210;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4FC44E1FD0E2023291D36C10 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B4C53C9AF5434FA4F5F9E42D /* Aimasho */,
+				C1A98AB1127A83CB3CB459F9 /* AimashoMac */,
+				71CC1FDA3FEB36DC0AC5A730 /* AimashoTests */,
+				61FC6CA1D226F9553E4B179C /* AimashoUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		ADE28D72A3210659F8A7EFBA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				40251BCA89A9082963C94BFC /* InfoPlist.strings in Resources */,
+				481A9862EEDE66906DD5EC93 /* MacIcon.icns in Resources */,
+				D33023DF2C194F8323EE0358 /* Resources in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D15744CAE6EBA7AF03EA3BD6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0A0B2B577ACB7C82010DC7F /* AppIcon.xcassets in Resources */,
+				B7F5CE71740C45D62EE195FC /* InfoPlist.strings in Resources */,
+				CEBBA8CD654F86E5207802A6 /* Resources in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4ABDE7F28FD5DD0A95AFDDA0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A184C50FF564EDF66A0805FB /* AimashoApp.swift in Sources */,
+				AEC342502FA038A809EA1BA5 /* BallotView.swift in Sources */,
+				A753F44851F25643741C26B3 /* BookView.swift in Sources */,
+				BCE274D89DBDD73E1EDDFDFF /* Design.swift in Sources */,
+				63D17DEAF2439AB03B0C2E8B /* Diary.swift in Sources */,
+				040734911EAD94CD3113CBFD /* DiaryEditors.swift in Sources */,
+				D4173054C5E3F856BAE9D0D8 /* DiaryPage.swift in Sources */,
+				15C419AECF12774177170732 /* DiaryStore.swift in Sources */,
+				E08458A91C339D9EB2491A29 /* ExportViews.swift in Sources */,
+				F24313FAD8F0A43D1E7FEF16 /* Language.swift in Sources */,
+				4B14A4E8F3CCA1C682A1B4C5 /* LibraryView.swift in Sources */,
+				87ADFBAF807B959ED461FE51 /* PhotoFiles.swift in Sources */,
+				4B78890B760E9920BAD3EFCA /* PhotoInputView.swift in Sources */,
+				AE8C98A1B9FAE8E48CC0FA34 /* Plan.swift in Sources */,
+				B821BDCC8E9E6166A9433C5E /* PlanDay.swift in Sources */,
+				B7892F71CB5788E793260009 /* PlannerView.swift in Sources */,
+				14B82035B6A6692756A85FE7 /* PrintRecipe.swift in Sources */,
+				9FF9A772B5157E8C94A84C8D /* Proposal.swift in Sources */,
+				EE952F40F134363541602891 /* Samples.swift in Sources */,
+				D085F1AD4A6C91FAEA86FCA9 /* Scrapbook.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8B2142ABF9BD1FD4505C9567 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				76250D838111B990BFD2E7A2 /* DiaryFlowTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B4C00598CA2E2302D61D5899 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E6F5511AD1051C64901072BB /* AimashoApp.swift in Sources */,
+				B811998452C8D9890EC915CD /* BallotView.swift in Sources */,
+				86E99E5FF6CFADA71179980B /* BookView.swift in Sources */,
+				58BDC3C60BC2EE8EE812AA9A /* Design.swift in Sources */,
+				B05ABD5BC41F99EB071E76C9 /* Diary.swift in Sources */,
+				225D06B553218A5F59DD7E39 /* DiaryEditors.swift in Sources */,
+				F237A142B6BCFF1C9231B680 /* DiaryPage.swift in Sources */,
+				82B974AD0AA87283023A8970 /* DiaryStore.swift in Sources */,
+				D49A210B6F7D582AA9129A59 /* ExportViews.swift in Sources */,
+				A92C771A009B648C79C9A98D /* Language.swift in Sources */,
+				B9D97AF6142562A1C3132A72 /* LibraryView.swift in Sources */,
+				55C5E0652C434F921C8EF5E2 /* PhotoFiles.swift in Sources */,
+				4BE4B334CE081B1384C7F045 /* PhotoInputView.swift in Sources */,
+				31B108542A912934DEC14755 /* Plan.swift in Sources */,
+				DA4C6D695CA8C7022E53BEC5 /* PlanDay.swift in Sources */,
+				4547FA43CFFF594BB38D96B7 /* PlannerView.swift in Sources */,
+				7A7C324E49E9DFEF451529EA /* PrintRecipe.swift in Sources */,
+				3C9C4A9CA058A4018645A742 /* Proposal.swift in Sources */,
+				5562DC6BBA64D2F897B0665E /* Samples.swift in Sources */,
+				D3B126EC5D46943A14463BA5 /* Scrapbook.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CC5B506513887891B8321636 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB73FA870E5E9CA090273F6D /* DiaryTests.swift in Sources */,
+				90734E7331FF57680D13B29A /* PhotoImportTests.swift in Sources */,
+				5DCE4E587AAF466A5556EE7C /* PlanTests.swift in Sources */,
+				2978B1059E894218512EA1C2 /* PrintTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		6E22DD6562B27B27DDB1413C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B4C53C9AF5434FA4F5F9E42D /* Aimasho */;
+			targetProxy = F19C28DC9FA3ED7F8A6B97DD /* PBXContainerItemProxy */;
+		};
+		F6AA4C321D2C4804E5907375 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B4C53C9AF5434FA4F5F9E42D /* Aimasho */;
+			targetProxy = 2707E397021AC0D4E2B307AA /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		B1B8873229FEC4B8F35597C0 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				FAD3A13DC29761F43F4D9A26 /* ja */,
+				93908FDCD930422E52A98343 /* ko */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		1323F3739D60046F0AB30BF9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Aimasho.app/Aimasho";
+			};
+			name = Release;
+		};
+		1D87FE04377AD7DB121BE153 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Aimasho;
+			};
+			name = Release;
+		};
+		2D5D61BCACD736A2B3703693 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Aimasho.app/Aimasho";
+			};
+			name = Debug;
+		};
+		4A555C147A3A7967D140FB2C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Aimasho/Support/Mac-Info.plist";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary.mac;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		639708B042EEEF9B350B254B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = aimasho;
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "선택한 사진 일기 또는 리캡 이미지를 사진 보관함에 저장합니다.";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		698DC79C288EA11E29C9B056 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "Aimasho/Support/iOS-Info.plist";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UIUserInterfaceStyle = Light;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A1BA42175C6368693151E96C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Aimasho/Support/Mac-Info.plist";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary.mac;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		A83AA71FBAC9F1BA9EDE3C6B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = aimasho;
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "선택한 사진 일기 또는 리캡 이미지를 사진 보관함에 저장합니다.";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		B35E76F8897E38277ABE1DA6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Aimasho;
+			};
+			name = Debug;
+		};
+		E0F548E263221B2115B31A58 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "Aimasho/Support/iOS-Info.plist";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UIUserInterfaceStyle = Light;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.aimasho.diary;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3132CA52D1F9C87751EA2B8D /* Build configuration list for PBXProject "Aimasho" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A83AA71FBAC9F1BA9EDE3C6B /* Debug */,
+				639708B042EEEF9B350B254B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3FFF0AA23C365E80FDAA12B0 /* Build configuration list for PBXNativeTarget "Aimasho" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E0F548E263221B2115B31A58 /* Debug */,
+				698DC79C288EA11E29C9B056 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		694B23EC125FC2EAE858FFC5 /* Build configuration list for PBXNativeTarget "AimashoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B35E76F8897E38277ABE1DA6 /* Debug */,
+				1D87FE04377AD7DB121BE153 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C6FBE95C2C2CF99429F50467 /* Build configuration list for PBXNativeTarget "AimashoMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4A555C147A3A7967D140FB2C /* Debug */,
+				A1BA42175C6368693151E96C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E35CD58CCB9EB566AD9B3950 /* Build configuration list for PBXNativeTarget "AimashoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2D5D61BCACD736A2B3703693 /* Debug */,
+				1323F3739D60046F0AB30BF9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 82AF2A8A2FDB05C700A7630F /* Project object */;
+}

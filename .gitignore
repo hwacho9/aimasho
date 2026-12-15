@@ -16,3 +16,11 @@ firestore-debug.log
 GoogleService-Info.plist
 .DS_Store
 /test-results/
+
+# SwiftPM and Xcode
+/.build/
+/.swiftpm/
+/DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
