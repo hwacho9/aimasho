@@ -1,57 +1,31 @@
 # aimasho
 
-`みんなの「いつ・どこ・何時に出る？」を、ひとつに。`
+친구와 함께한 하루를 시간대별 사진 일기로 기록하고, 각자 고른 대표 사진으로 리캡을 만드는 SwiftUI 앱입니다. 한국어와 일본어를 지원하며 일기와 사진은 기기에 저장됩니다.
 
-Phase 0–3 MVP: Firebase Anonymous Authentication, meetup creation, invite links, guest join, realtime ○ / △ / × voting, backend schedule ranking, and host schedule confirmation.
+## SwiftUI 앱 실행
 
-## Structure
+[Aimasho.xcodeproj](./Aimasho.xcodeproj)를 Xcode에서 열고 기기에 맞는 스킴을 선택한 뒤 ⌘R을 누릅니다.
 
-- `web/` — Next.js guest-first web experience
-- `mobile/` — Flutter iOS / Android experience
-- `functions/` — Firebase Cloud Functions; source of truth for scheduling
-- `firebase/` — deployable Firestore and Storage rules
-- `docs/` — full specification and API contracts
+| 기기 | 스킴 | 지원 버전 |
+| --- | --- | --- |
+| iPhone · iPad | `Aimasho` | iOS · iPadOS 17 이상 |
+| Mac | `AimashoMac` | macOS 14 이상 |
 
-외부 서비스 설정, Callable API, 지도·알림 연동 방법은 [한국어 API 연동 가이드](./docs/API-연동-가이드.md)를 참고하세요.
+Mac에서는 저장소 루트에서 `swift run Aimasho`로 실행하거나 `swift test`로 단위 테스트를 실행할 수 있습니다. iOS 화면 테스트는 Xcode에서 `Aimasho` 스킴과 시뮬레이터를 선택하고 ⌘U를 누릅니다.
 
-운영 주소는 **https://aimasho.web.app/** 입니다. Firebase Hosting → Cloud Run 구조의 전체 배포 방법은 [read.md](./read.md), Web/iOS 자동 테스트는 [E2E 보고서](./docs/e2e-social-flow.md)를 참고하세요. `npm run deploy`는 서버 함수·Firestore·웹 서버·Hosting을 순서대로 갱신합니다.
+[앱 사용법과 개발 가이드](./docs/apple-native.md)에서 사진 일기 만들기, 리캡 저장, 약속 관리와 프로젝트 설정을 확인할 수 있습니다.
 
-Google Maps Embed 키 분리와 Places/Routes 비용은 [Google 지도 표시와 Places 비용 운영 가이드](./docs/google-maps-embed-and-pricing.md)에 정리했습니다.
+## Firebase 백엔드
 
-## Configure Firebase
+[Cloud Functions](./functions/src/index.ts)에서 약속, 투표, 장소 추천, 정산, 알림, 모임별 글을 처리합니다. [Firebase 설정](./firebase.json)과 [Firestore 규칙 및 인덱스](./firebase/)를 함께 관리합니다. 현재 Swift 앱은 로컬 저장 방식이며 이 서버와 동기화하지 않습니다.
 
-1. The current production project is `aimasho` in `.firebaserc`. Enable **Anonymous Authentication**, **Google Authentication**, and **Cloud Firestore** for your own project if creating a separate environment.
-2. Copy `web/.env.example` to `web/.env.local` and fill in the Firebase Web app configuration.
-3. Copy `mobile/firebase.env.example.json` to a local file such as `mobile/firebase.env.json`, fill it in, and launch Flutter with `flutter run --dart-define-from-file=firebase.env.json` from `mobile/`.
-4. Deploy backend and rules with `npm run deploy`. The Firebase CLI must be authenticated to the selected project.
+Node.js 22에서 저장소 루트와 Functions의 의존성을 각각 설치하고 검사합니다.
 
-### Maps mode
-
-The repository runs with deterministic Japanese station data by default. Copy `functions/.env.example` to `functions/.env` to configure it. To use production Google Places and Routes calls, set `USE_MOCK_MAPS=false` and put a server-restricted `GOOGLE_MAPS_SERVER_API_KEY` in that file. The key is never read by Web or Flutter clients.
-
-For local emulators, use a development Firebase project ID in the same settings and set `NEXT_PUBLIC_USE_FIREBASE_EMULATOR=true` for Web and `USE_FIREBASE_EMULATOR=true` in the Flutter env file. Start with `npm run emulators` from the repository root.
-
-### Google Analytics
-
-Enable Google Analytics in Firebase Console → Project settings → Integrations. Copy the Firebase Web app's Measurement ID (the `G-...` value) into `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID` and `FIREBASE_MEASUREMENT_ID`. The web app records page use automatically and both clients log only anonymous product events such as meetup creation, joining, route calculation, and expense changes. Names, titles, locations, IDs, and amounts are never sent as event parameters.
-
-### Departure reminders
-
-When the Flutter app is allowed to send notifications, it registers an FCM token only for the participant's own route. `sendDepartureNotifications` is a Cloud Scheduler job that checks due routes every minute. Before a production deployment, enable Firebase Cloud Messaging and Cloud Scheduler; iOS also needs an APNs key/certificate configured in Firebase. The scheduled-job records and device tokens are server-only.
-
-## Development and checks
-
-```bash
-# Web
-cd web && npm run dev
-
-# Functions
-cd functions && npm run build && npm test
-
-# Flutter
-cd mobile && flutter analyze && flutter test
+```sh
+npm ci
+npm --prefix functions ci
+npm run check
+npm test
 ```
 
-The committed security rules permit writes only through authenticated users. The callable Functions validate host-only actions independently; client UI checks are not an authorization boundary.
-
-`firebase/storage.rules` is included for the later attachment/avatar phase but is not deployed by this milestone.
+[API 연동 가이드](./docs/API-연동-가이드.md)에 에뮬레이터 실행 방법과 배포 범위를, [API 명세](./docs/api-contracts.md)에 요청과 응답 예시를 정리했습니다.

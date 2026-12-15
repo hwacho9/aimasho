@@ -1,26 +1,27 @@
-node_modules/
-.next/
-.dart_tool/
-build/
-functions/lib/
-web/.env.local
-mobile/firebase_options.dart
-mobile/firebase.json
-functions/.env
-firebase.env.json
-.firebase/
-firepit-log.txt
-firebase-debug.log
-firestore-debug.log
-
-GoogleService-Info.plist
 .DS_Store
-/test-results/
 
 # SwiftPM and Xcode
 /.build/
 /.swiftpm/
+/build/
 /DerivedData/
 xcuserdata/
 *.xcuserstate
 *.xcresult/
+
+# Xcode can recreate workspace metadata for an open project after a move.
+/branches/**/project.xcworkspace/contents.xcworkspacedata
+
+# Firebase and Cloud Functions
+node_modules/
+/functions/lib/
+/functions/.env
+/functions/.env.*
+!/functions/.env.example
+!/functions/.env.demo-aimasho-e2e
+firebase.env.json
+GoogleService-Info.plist
+.firebase/
+firepit-log.txt
+*-debug.log
+*-debug.*.log

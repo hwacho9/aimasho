@@ -1,6 +1,6 @@
 # aimasho API contracts — MVP Phase 0–9
 
-All callable functions run in `asia-northeast1` and require Firebase Authentication. Anonymous accounts are valid users.
+All callable functions run in `asia-northeast1` and require Firebase Authentication. Anonymous accounts can participate in basic meetup flows. Some operations require registered accounts. The SwiftUI app currently stores its data locally.
 
 ## `createMeetup`
 
@@ -10,20 +10,19 @@ All callable functions run in `asia-northeast1` and require Firebase Authenticat
   "title": "大学の友だちと夜ごはん",
   "description": "任意",
   "durationMinutes": 120,
-  "candidateSlots": ["2026-08-21T10:00:00.000Z"],
-  "responseDeadline": "2026-08-19T14:59:00.000Z"
+  "candidateSlots": ["2027-08-21T10:00:00.000Z"]
 }
 ```
 
-Returns `{ "meetupId": "..." }`. It creates the host participant and up to 12 candidate slots atomically.
+Returns `{ "meetupId": "..." }`. It creates the host participant and 1–12 candidate slots atomically. An optional `responseDeadline` must be in the future.
 
 ## `getMeetupInvitePreview`
 
-Input `{ "meetupId": "..." }`; returns only the safe pre-join title, host name, status, and `isAlreadyParticipant` flag.
+A request with `{ "meetupId": "..." }` returns `meetupId`, `title`, nullable `description`, `hostName`, `status`, and `isAlreadyParticipant`.
 
 ## `joinMeetup`
 
-Input `{ "meetupId": "...", "displayName": "유키" }`; creates or updates the caller's non-host participant record.
+A request with `{ "meetupId": "...", "displayName": "유키" }` creates or updates the caller's non-host participant record.
 
 ## `upsertVote`
 
@@ -31,27 +30,25 @@ Input `{ "meetupId": "...", "slotId": "...", "status": "YES" | "MAYBE" | "NO" }`
 
 ## `calculateScheduleRecommendation`
 
-Input `{ "meetupId": "..." }`; returns the schedule ranking. Ordering is `NO` ascending → `YES` descending → weighted score descending → datetime ascending. `YES = 2`, `MAYBE = 1`, `NO = 0`.
+A request with `{ "meetupId": "..." }` returns the schedule ranking. Ordering is `NO` ascending → `YES` descending → weighted score descending → datetime ascending. `YES = 2`, `MAYBE = 1`, `NO = 0`.
 
 ## `confirmSchedule`
 
-Input `{ "meetupId": "...", "slotId": "..." }`; host-only. It records `SCHEDULE_CONFIRMED` and `confirmedDateTime`.
+The host submits `{ "meetupId": "...", "slotId": "..." }`. The response includes `slotId`, `confirmedDateTime`, and `status`. The status is `READY` when a place is set, `LOCATION_SELECTING` if no place is set and origin collection is disabled, or `SCHEDULE_CONFIRMED` otherwise.
 
 ## Phase 4–6: origin, place, routes
 
-`searchPlaces` accepts `{ "query": "渋谷" }` and returns server-provided places. `saveOrigin` accepts `{ "meetupId", "origin" }`; exact coordinates are written only to `privateOrigins/{uid}`. Other participants can see only `hasOrigin`.
+`searchPlaces` accepts `{ "query": "渋谷" }` and returns server-provided places. `saveOrigin` accepts `{ "meetupId", "origin" }`. Exact coordinates are written only to `privateOrigins/{uid}`. Other participants can see only `hasOrigin`.
 
-`beginLocationSelection` is host-only and requires at least two origins. `getMeetingPointRecommendations` accepts `{ "meetupId", "mode": "FAIR" | "FAST" }`; FAIR ranks `average + standardDeviation × 1.5 + maximum × 0.25`, while FAST ranks only average duration. `confirmMeetingPlace` is host-only.
+`beginLocationSelection` is host-only and requires at least two origins. `getMeetingPointRecommendations` accepts `{ "meetupId", "mode": "FAIR" | "FAST" }`. FAIR ranks `average + standardDeviation × 1.5 + maximum × 0.25`, while FAST ranks only average duration. `confirmMeetingPlace` is host-only.
 
-`calculateRoutes` calculates each participant route and stores target arrival, departure time, duration, and a Google Maps URL. It never returns another user's origin.
+`calculateRoutes` currently returns `failed-precondition` for authorized participants. Departure alerts are disabled. `registerDeviceToken` accepts `{ "meetupId", "token" }` and saves the participant’s FCM token without scheduling a departure alert.
 
-`registerDeviceToken` accepts `{ "meetupId", "token" }` from the Flutter app after notification permission is granted. It stores the caller's token server-side and queues only that caller's route. `sendDepartureNotifications` is a server-only scheduled function; it sends a single FCM notification when the stored departure time is due.
-
-`setMeetupReminderPreference` accepts `{ "meetupId", "enabled", "locale", "token", "platform" }`. `token` is required only when enabling. It opts the caller into reminders 24 hours, 1 hour, and 10 minutes before the confirmed schedule. `registerPushToken` refreshes the signed-in user's stored token when FCM rotates it. `sendMeetupReminders` runs every minute and sends due reminders independently from route/departure calculation. A schedule change replaces pending reminder jobs; completion, cancellation, and deletion remove them.
+`setMeetupReminderPreference` accepts `{ "meetupId", "enabled", "locale", "token", "platform" }`. `token` is required only when enabling. It opts the caller into reminders 24 hours, 1 hour, and 10 minutes before the confirmed schedule. `registerPushToken` refreshes the signed-in user's stored token when FCM rotates it. `sendMeetupReminders` runs every minute and sends due reminders independently from route/departure calculation. A schedule change replaces pending reminder jobs. Completion, cancellation, and deletion remove them.
 
 ## Phase 7: settlement
 
-`createExpense` accepts `{ "meetupId", "title", "amount", "paidByUid", "participantUids" }`; amount is integer JPY. `calculateSettlementResult` returns balances and the minimum transfer list. It does not initiate payments.
+`createExpense` accepts `{ "meetupId", "title", "amount", "paidByUid", "participantUids" }`. Amount is integer JPY. `calculateSettlementResult` returns balances and a transfer list. It does not initiate payments.
 
 ## Phase 8: profiles and Rooms
 
@@ -87,3 +84,9 @@ Input `{ "meetupId": "...", "slotId": "..." }`; host-only. It records `SCHEDULE_
 ```
 
 Only pairs with saved registered profiles are counted. A pair has at most one count per meetup, including retries and re-joins. When an anonymous account later becomes registered through `saveProfile`, relationship history is backfilled from its prior meetup participations.
+
+## Shared notes
+
+`getMyMeetups` lists the signed-in user's meetups. `getMySocialOverview` returns `friends`, `memories`, and `limited` for registered users.
+
+Participants call `getMeetupMemories` with `{ "meetupId" }` to read up to 100 notes, newest updates first. Registered participants who have not declined a completed meetup may call `saveMeetupMemory` with `{ "meetupId", "body" }` to create or replace their own text note (up to 280 characters). `deleteMeetupMemory` takes `{ "meetupId" }` and deletes only the caller's note. These functions do not store photos.

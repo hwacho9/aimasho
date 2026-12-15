@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <g transform="rotate(-6 32 32)">
-    <rect x="4" y="4" width="56" height="56" rx="18" fill="#ec654b"/>
-    <text x="30" y="45" fill="#fffaf4" font-family="Georgia" font-size="45" font-style="italic" font-weight="700" text-anchor="middle">a</text>
-  </g>
-</svg>
