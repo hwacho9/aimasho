@@ -49,14 +49,28 @@ struct StorySelection: Equatable {
 /// Only the fields intended for the print are drawn. Neither EXIF nor participant names are appended.
 struct PrintRecipe: Equatable {
     enum Frame: CaseIterable { case paper, film, grid }
+    private struct PrintedNote: Equatable {
+        let body: String
+        let x: Double?
+        let y: Double?
+
+        init(_ note: DiaryNote) {
+            body = note.body
+            x = note.x
+            y = note.y
+        }
+
+        var label: DiaryNote { DiaryNote(person: 0, body: body, x: x, y: y) }
+    }
+
     private enum Layout: Equatable {
-        case story(Frame)
-        case page(PaperStyle, String, [DiarySticker])
+        case story(Frame, String)
+        case page(PaperStyle, String, [DiarySticker], [PrintedNote])
 
         var capacity: Int {
             switch self {
             case .story: StorySelection.limit
-            case .page: 2
+            case .page: DiaryBook.photosPerPage
             }
         }
     }
@@ -66,7 +80,6 @@ struct PrintRecipe: Equatable {
     private let sources: [String]
     let times: [String]
     private let layout: Layout
-    private let note: String
 
     private static func day(_ date: Date) -> String {
         let formatter = DateFormatter()
@@ -82,17 +95,18 @@ struct PrintRecipe: Equatable {
         let caption = includeNote ? chosen.last.flatMap { book.scene(at: $0.minute / 60).notes.last?.body } : nil
         return PrintRecipe(title: includeTitle ? book.title : "", date: day(book.calendarDate()),
                            sources: chosen.map(\.source), times: chosen.map(\.time),
-                           layout: .story(frame), note: caption ?? "")
+                           layout: .story(frame, caption ?? ""))
     }
 
-    static func page(lang: Language, book: DiaryBook, hour: Int, photos: [DiaryPhoto],
+    static func page(lang: Language, book: DiaryBook, hour: Int, page: Int = 0,
                      includeTitle: Bool = false, includeNote: Bool = false) -> PrintRecipe {
         let scene = book.scene(at: hour)
+        let photos = book.pagePhotos(at: hour, page: page)
+        let notes = includeNote ? book.pageNotes(at: hour, page: page).map(PrintedNote.init) : []
         let heading = includeTitle && !scene.title.isEmpty ? scene.title : lang("이 순간", "この瞬間")
         return PrintRecipe(title: includeTitle ? book.title : "", date: day(book.calendarDate()),
                            sources: photos.map(\.source), times: photos.map(\.time),
-                           layout: .page(book.paperStyle, heading, scene.stickers),
-                           note: includeNote ? scene.notes.last?.body ?? "" : "")
+                           layout: .page(book.paperStyle, heading, scene.stickers, notes))
     }
 
     @MainActor
@@ -127,11 +141,11 @@ struct PrintRecipe: Equatable {
     @MainActor @ViewBuilder
     private func printView(_ images: [Image]) -> some View {
         switch layout {
-        case let .page(style, heading, stickers):
+        case let .page(style, heading, stickers, notes):
             DiaryPagePrint(style: style, title: title, date: date, heading: heading, stickers: stickers,
-                           note: note, images: images, times: times)
+                           notes: notes.map(\.label), images: images, times: times)
                 .environment(\.diaryPaper, style)
-        case let .story(frame):
+        case let .story(frame, note):
             RecapPrint(title: title, date: date, frame: frame, images: images, times: times, note: note)
         }
     }
@@ -290,33 +304,31 @@ private struct DiaryPagePrint: View {
     let date: String
     let heading: String
     let stickers: [DiarySticker]
-    let note: String
+    let notes: [DiaryNote]
     let images: [Image]
     let times: [String]
-    private let area = CGRect(x: 32, y: 88, width: 296, height: 244)
+    private var noteSpace: CGFloat { notes.isEmpty ? 0 : 42 }
+    private var area: CGRect {
+        CGRect(x: 32, y: 88, width: 296, height: images.count <= 2 ? 231 : 310 - noteSpace)
+    }
 
     private func snapshot(_ index: Int) -> some View {
-        let solo = images.count == 1
-        let second = index == 1
-        let width = area.width * (solo ? 0.81 : 0.53)
-        let height = (width - 10) / (solo ? 1.6 : 1)
-        let x = area.minX + area.width * (solo ? 0.5 : second ? 0.7325 : 0.2675)
-        let y = area.midY + (solo ? 0 : second ? 0.07 : -0.06) * (height + 31)
+        let slot = ScrapbookSlot(index: index, count: images.count, in: area)
         return VStack(spacing: 0) {
             images[index].resizable().scaledToFill()
-                .frame(width: width - 10, height: height).clipped()
+                .frame(width: slot.width - 10, height: slot.height - 31).clipped()
             Text(verbatim: times[index])
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(Theme.teal)
-                .frame(width: width - 22, height: 26, alignment: second ? .trailing : .leading)
+                .frame(width: slot.width - 22, height: 26, alignment: slot.left ? .leading : .trailing)
         }
         .padding(.horizontal, 5).padding(.top, 5)
         .background(Color.white.shadow(.drop(color: .black.opacity(0.18), radius: 3, y: 3)))
         .overlay(alignment: .top) {
-            Tape(left: !second).frame(width: 78, height: 16).offset(y: -7)
+            Tape(left: slot.left).frame(width: slot.width * 0.48, height: 16).offset(y: -7)
         }
-        .rotationEffect(.degrees(solo ? -3 : second ? 5.6 : -5))
-        .position(x: x, y: y)
+        .rotationEffect(.degrees(slot.angle))
+        .position(x: slot.x, y: slot.y)
     }
 
     var body: some View {
@@ -342,7 +354,12 @@ private struct DiaryPagePrint: View {
                     .position(x: area.minX + sticker.x * area.width,
                               y: area.minY + sticker.y * area.height)
             }
-            memo
+            if images.count <= 2 { ruledPaper }
+            if !notes.isEmpty {
+                ScrapbookNotes(notes: notes)
+                    .frame(width: area.width, height: area.height + noteSpace)
+                    .position(x: area.midX, y: area.midY + noteSpace / 2)
+            }
             Text(verbatim: "aimasho")
                 .font(.system(size: 14, weight: .heavy, design: .rounded))
                 .offset(x: 32, y: 418)
@@ -352,19 +369,14 @@ private struct DiaryPagePrint: View {
         .foregroundStyle(Theme.ink)
     }
 
-    private var memo: some View {
-        ZStack(alignment: .topLeading) {
-            Path { path in
-                for y in [19, 41, 63] {
-                    path.move(to: CGPoint(x: 0, y: y))
-                    path.addLine(to: CGPoint(x: 292, y: y))
-                }
-            }.stroke(style.binding.opacity(0.45), style: StrokeStyle(lineWidth: 0.6, dash: [2, 2]))
-            Text(verbatim: note.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-                .font(.system(size: 13, weight: .semibold)).lineSpacing(6)
-                .lineLimit(3).minimumScaleFactor(0.85)
-                .foregroundStyle(style.binding)
+    private var ruledPaper: some View {
+        Path { path in
+            for y in [19, 41, 63] {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: 292, y: y))
+            }
         }
+        .stroke(style.binding.opacity(0.45), style: StrokeStyle(lineWidth: 0.6, dash: [2, 2]))
         .frame(width: 292, height: 65, alignment: .topLeading)
         .rotationEffect(.degrees(-1)).offset(x: 34, y: 340)
     }

@@ -32,7 +32,7 @@ async function checkQuota(uid: string, action: Command["action"]) {
     const data = (await tx.get(ref)).data();
     const counters = data?.minute === minute ? data : { minute };
     const count = (counters[action] ?? 0) + 1;
-    const max = { invite: 20, create: 12, join: 30, add: 60, image: 240, remove: 240, edit: 120, retime: 120, read: 120 };
+    const max = { invite: 20, create: 12, preview: 60, join: 30, add: 60, image: 240, remove: 240, edit: 120, retime: 120, read: 120 };
     if (count > max[action]) throw limit();
     tx.set(ref, { ...counters, [action]: count });
   });
@@ -45,19 +45,27 @@ function save(tx: Transaction, ref: DocumentReference, book: Snapshot) {
   return book;
 }
 
-async function join(uid: string, request: Extract<Command, { action: "join" }>) {
+async function useInvite(uid: string, request: Extract<Command, { action: "join" | "preview" }>) {
   const invitation = invites().doc(hash(request.token));
   return getFirestore().runTransaction(async tx => {
     const data = (await tx.get(invitation)).data();
-    if (!data || (data.acceptedBy ? data.acceptedBy !== uid : data.expiresAt.toMillis() <= Date.now())) {
-      throw invalidInvite();
-    }
+    if (!data || data.expiresAt.toMillis() <= Date.now()) throw invalidInvite();
+    if (data.acceptedBy && data.acceptedBy !== uid &&
+        !(request.action === "preview" && uid === data.issuer)) throw invalidInvite();
     const ref = books().doc(data.id);
     const book = (await tx.get(ref)).data() as Snapshot | undefined;
     if (!book || book.owner !== data.issuer) throw invalidInvite();
+    const joined = book.members.some(member => member.uid === uid);
+    if (request.action === "preview") {
+      // A link can be opened before consent. Never return member identities or diary contents here.
+      return {
+        id: book.id, title: book.title, memberCount: book.members.length, joined,
+        redeemed: Boolean(data.acceptedBy), expiresAt: data.expiresAt.seconds,
+      };
+    }
     // A successful redemption by an existing member must not leave a reusable link.
     if (!data.acceptedBy) tx.update(invitation, { acceptedBy: uid });
-    if (book.members.some(member => member.uid === uid)) return book;
+    if (joined) return book;
     if (book.members.length >= 8) throw limit();
     book.members.push({ uid, name: request.name });
     return save(tx, ref, book);
@@ -66,7 +74,7 @@ async function join(uid: string, request: Extract<Command, { action: "join" }>) 
 
 // The SDK retries the transaction on contention. Never update a photo document separately
 // from its manifest entry, or consume a one-use invitation separately from membership.
-async function change(uid: string, request: Exclude<Command, { action: "join" | "read" }>) {
+async function change(uid: string, request: Exclude<Command, { action: "preview" | "join" | "read" }>) {
   const ref = books().doc(request.id);
   return getFirestore().runTransaction(async tx => {
     const book = (await tx.get(ref)).data() as Snapshot | undefined;
@@ -182,7 +190,7 @@ export const sharedDiary = onRequest(
       const input = command(request.body);
       await checkQuota(uid, input.action);
       const result = input.action === "read" ? await read(uid, input, abort.signal)
-        : input.action === "join" ? await join(uid, input)
+        : input.action === "join" || input.action === "preview" ? await useInvite(uid, input)
         : await change(uid, input);
       if (!abort.signal.aborted) response.json(result);
     } catch (err) {

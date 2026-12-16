@@ -3,6 +3,7 @@ import SwiftUI
 enum DiaryAction {
     case home, library, companions, settings, capture, stationery, recap, add, note, edit, export, stickers
     case show(Int, Int), photo(UUID), pick(UUID), move(DiarySticker), stick(String), unstick(UUID)
+    case moveNote(DiaryNote), editNote(UUID)
 }
 
 struct DiaryPage: View {
@@ -15,21 +16,33 @@ struct DiaryPage: View {
     let action: (DiaryAction) -> Void
 
     private var scene: DiaryScene { book.scene(at: hour) }
-    private var all: [DiaryPhoto] { book.pictures(at: hour) }
-    private var photos: [DiaryPhoto] { Array(all.dropFirst(pair * 2).prefix(2)) }
-    private var pageCount: Int { max(1, (all.count + 1) / 2) }
+    @State private var notesHidden = false
+    private var photos: [DiaryPhoto] { book.pagePhotos(at: hour, page: pair) }
+    private var notes: [DiaryNote] { book.pageNotes(at: hour, page: pair) }
+    private var pageCount: Int { book.pageCount(at: hour) }
     private var position: Int { book.hours.firstIndex(of: hour) ?? 0 }
     private var contentWidth: CGFloat { width - (width > 420 ? 74 : 49) }
+    private var spreadHeight: CGFloat { photos.count > 2 ? contentWidth * 1.18 : contentWidth * 0.76 + 6 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: width > 450 ? 17 : 11) {
             timeStrip
             heading
             PhotoSpread(lang: lang, photos: photos, stickers: scene.stickers, editing: editing, action: action)
-                .frame(height: contentWidth * 0.76 + 6)
+                .frame(height: spreadHeight)
+                .frame(height: spreadHeight + (notes.isEmpty ? 0 : 42), alignment: .top)
                 .contentShape(Rectangle())
-                .id("\(hour)-\(pair)")
                 .simultaneousGesture(flick)
+                // Notes sit above the swipe target, so moving one never turns the page.
+                .overlay {
+                    if !notesHidden && !editing {
+                        ScrapbookNotes(notes: notes, lang: lang, shared: book.sharing != nil, page: pair, action: action)
+                    }
+                }
+                .id("\(hour)-\(pair)")
+                .onChange(of: hour) { notesHidden = false }
+                .onChange(of: pair) { notesHidden = false }
+                .onChange(of: notes.count) { notesHidden = false }
             if pageCount > 1 { pairSelector }
             if editing { stickerRow } else { noteRow; controls }
         }
@@ -62,7 +75,7 @@ struct DiaryPage: View {
                 action(.show(hour, pair + delta))
             } else if book.hours.indices.contains(position + delta) {
                 let next = book.hours[position + delta]
-                let lastPair = max(0, book.pictures(at: next).count - 1) / 2
+                let lastPair = max(0, book.pageCount(at: next) - 1)
                 action(.show(next, delta < 0 ? lastPair : 0))
             }
         }
@@ -139,35 +152,49 @@ struct DiaryPage: View {
             Spacer()
             Button { action(.show(hour, pair - 1)) } label: {
                 Image(systemName: "chevron.left").frame(width: 40, height: 34)
-            }.disabled(pair == 0).accessibilityLabel(lang("앞 사진", "前の写真"))
+            }.disabled(pair == 0).accessibilityLabel(lang("이전 페이지", "前のページ"))
+                .accessibilityIdentifier("diary.page.previous")
             Text("\(pair + 1) / \(pageCount)").font(.caption.bold().monospacedDigit())
             Button { action(.show(hour, pair + 1)) } label: {
                 Image(systemName: "chevron.right").frame(width: 40, height: 34)
-            }.disabled(pair >= pageCount - 1).accessibilityLabel(lang("뒤 사진", "次の写真"))
+            }.disabled(pair >= pageCount - 1).accessibilityLabel(lang("다음 페이지", "次のページ"))
+                .accessibilityIdentifier("diary.page.next")
             Spacer()
         }.foregroundStyle(Theme.teal)
     }
 
     private var noteRow: some View {
-        Button { action(.note) } label: {
-            HStack(spacing: 8) {
-                if let note = scene.notes.last {
-                    AvatarView(person: note.person, size: 27)
-                    Text(note.body).multilineTextAlignment(.leading).lineLimit(3)
-                    if scene.notes.count > 1 { Text("+\(scene.notes.count - 1)").font(.caption) }
-                } else {
-                    Text(lang("이 순간 기억하고 싶은 말은?", "このときのひと言は？")).foregroundStyle(Theme.muted)
+        HStack(spacing: 5) {
+            Button { action(.note) } label: {
+                HStack(spacing: 6) {
+                    if notes.isEmpty {
+                        Text(lang("이 순간 기억하고 싶은 말은?", "このときのひと言は？"))
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted)
+                    } else {
+                        Text(lang("한마디 \(notes.count)", "ひと言 \(notes.count)")).font(.caption.bold())
+                        if !notesHidden && (book.sharing == nil || notes.contains { $0.person == 0 }) {
+                            Text(lang("끌어서 옮겨요", "ドラッグで移動")).font(.caption).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "pencil")
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "pencil")
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityIdentifier("diary.notes")
+            if !notes.isEmpty {
+                Button { notesHidden.toggle() } label: {
+                    Image(systemName: notesHidden ? "eye" : "eye.slash")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(notesHidden ? lang("한마디 표시", "ひと言を表示") : lang("한마디 숨기기", "ひと言を隠す"))
+                .accessibilityIdentifier("diary.notes.visibility")
             }
-            .font(.system(size: 15, weight: .semibold, design: .rounded))
-            .foregroundStyle(Theme.teal).frame(minHeight: 46)
-            .overlay(alignment: .bottom) {
-                Rectangle().stroke(Theme.muted.opacity(0.5), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
-                    .frame(height: 0)
-            }
-        }.rotationEffect(.degrees(-1)).accessibilityIdentifier("diary.notes")
+        }
+        .foregroundStyle(Theme.teal)
+        .overlay(alignment: .bottom) {
+            Rectangle().stroke(Theme.muted.opacity(0.5), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+                .frame(height: 0)
+        }
     }
 
     @ViewBuilder private var controls: some View {
@@ -182,7 +209,7 @@ struct DiaryPage: View {
         HStack(spacing: 5) {
             Button { action(.note) } label: {
                 Label(lang("한마디", "ひと言"), systemImage: "pencil").frame(minHeight: 44)
-            }
+            }.accessibilityIdentifier("diary.note.add")
             Spacer(minLength: 1)
             Button { action(.stickers) } label: {
                 Label(lang("스티커", "シール"), systemImage: "face.smiling").frame(minHeight: 44)

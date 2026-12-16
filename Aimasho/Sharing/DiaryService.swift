@@ -34,6 +34,18 @@ struct SharedNote: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var uid: String
     var body: String
+    var x: Double?
+    var y: Double?
+    var page: Int?
+}
+
+struct DiaryPreview: Codable, Equatable, Sendable {
+    var id: UUID
+    var title: String
+    var memberCount: Int
+    var joined: Bool
+    var redeemed: Bool
+    var expiresAt: Int
 }
 
 struct DiaryInvite: Codable, Equatable, Sendable {
@@ -50,6 +62,7 @@ protocol DiaryService: Sendable {
     func userID() async throws -> String
     func create(id: UUID, title: String, date: Int, dayZone: String, name: String) async throws -> SharedSnapshot
     func invite(id: UUID) async throws -> DiaryInvite
+    func preview(token: String) async throws -> DiaryPreview
     func join(token: String, name: String) async throws -> SharedSnapshot
     func read(id: UUID, revision: Int?) async throws -> SharedSnapshot
     func image(id: UUID, photoID: UUID) async throws -> Data
@@ -160,6 +173,10 @@ actor FirebaseDiaryService: DiaryService {
 
     func invite(id: UUID) async throws -> DiaryInvite {
         try await send(Request(action: "invite", id: id))
+    }
+
+    func preview(token: String) async throws -> DiaryPreview {
+        try await send(Request(action: "preview", token: token))
     }
 
     func join(token: String, name: String) async throws -> SharedSnapshot {

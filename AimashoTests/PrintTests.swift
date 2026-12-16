@@ -27,8 +27,7 @@ final class PrintTests: XCTestCase {
         var book = try XCTUnwrap(DiaryBook.samples.first)
         for style in PaperStyle.allCases {
             book.paperID = style.rawValue
-            let page = PrintRecipe.page(lang: .ko, book: book, hour: 10, photos: book.pictures(at: 10),
-                                        includeTitle: true, includeNote: true)
+            let page = PrintRecipe.page(lang: .ko, book: book, hour: 10, includeTitle: true, includeNote: true)
             try await assertPNG(page, height: 1350)
         }
         for frame in PrintRecipe.Frame.allCases {
@@ -48,8 +47,49 @@ final class PrintTests: XCTestCase {
             XCTAssertEqual(story.times, book.photos.map(\.time).sorted())
             try await assertPNG(story, height: 1920)
         }
-        let page = PrintRecipe.page(lang: .ja, book: book, hour: 14, photos: book.pictures(at: 14))
+        let page = PrintRecipe.page(lang: .ja, book: book, hour: 14)
         try await assertPNG(page, height: 1350)
+    }
+
+    @MainActor
+    func testEachPageExportsUpToFourPhotosAndOnlyItsOwnOptedInNotes() async throws {
+        var book = DiaryBook(title: "Day", date: Date(), people: [0, 1])
+        for (i, source) in ["beach", "pudding", "soda", "window", "train"].enumerated() {
+            book.add([DiaryPhoto(source: source, minute: 600 + i, person: i % 2)])
+            if i == 2 {
+                try await assertPNG(.page(lang: .ko, book: book, hour: 10), height: 1350)
+            }
+        }
+        book.edit(10) { scene in
+            scene.notes = [
+                DiaryNote(person: 0, body: "바다", x: 0.2, y: 0.3, page: 0),
+                DiaryNote(person: 1, body: "산책", x: 0.7, y: 0.8, page: 0),
+                DiaryNote(person: 1, body: "電車", x: 0.3, y: 0.6, page: 1)
+            ]
+        }
+        func page(_ index: Int, notes: Bool = false) -> PrintRecipe {
+            PrintRecipe.page(lang: .ko, book: book, hour: 10, page: index, includeNote: notes)
+        }
+        let hidden = page(0)
+        let first = page(0, notes: true)
+        let second = page(1, notes: true)
+        XCTAssertEqual(first.times, ["10:00", "10:01", "10:02", "10:03"])
+        XCTAssertEqual(second.times, ["10:04"])
+        XCTAssertNotEqual(first, hidden)
+        try await assertPNG(first, height: 1350)
+        try await assertPNG(second, height: 1350)
+
+        book.edit(10) { $0.notes[0].move(x: 0.8, y: 0.3, page: 0) }
+        let moved = page(0, notes: true)
+        XCTAssertNotEqual(moved, first)
+        XCTAssertEqual(hidden, page(0))
+        XCTAssertEqual(second, page(1, notes: true))
+        let originalPNG = await first.render()
+        let movedPNG = await moved.render()
+        XCTAssertNotEqual(try XCTUnwrap(originalPNG).data, try XCTUnwrap(movedPNG).data)
+        book.edit(10) { $0.notes[1].body = "새로운 한마디" }
+        XCTAssertNotEqual(moved, page(0, notes: true))
+        XCTAssertEqual(second, page(1, notes: true))
     }
 
     @MainActor
@@ -60,6 +100,13 @@ final class PrintTests: XCTestCase {
         ])
         let missing = await PrintRecipe.recap(book: book, frame: .film).render()
         XCTAssertNil(missing)
+        var page = book
+        page.photos[0].minute = 860
+        page.photos[1].minute = 875
+        page.add([DiaryPhoto(source: "soda", minute: 861, person: 0),
+                  DiaryPhoto(source: "window", minute: 862, person: 1)])
+        let partial = await PrintRecipe.page(lang: .ko, book: page, hour: 14).render()
+        XCTAssertNil(partial)
         var selection = StorySelection(book: book)
         selection.toggle(book.photos[1].id)
         try await assertPNG(.recap(book: book, frame: .film, selection: selection), height: 1920)
@@ -128,7 +175,7 @@ final class PrintTests: XCTestCase {
         other.scenes[2] = DiaryScene(title: "Different Scene", notes: [DiaryNote(person: 1, body: "A note")])
         func recipes(_ diary: DiaryBook, title: Bool = false, note: Bool = false) -> [PrintRecipe] {
             [.recap(book: diary, frame: .film, includeTitle: title, includeNote: note),
-             .page(lang: .ko, book: diary, hour: 2, photos: diary.photos, includeTitle: title, includeNote: note)]
+             .page(lang: .ko, book: diary, hour: 2, includeTitle: title, includeNote: note)]
         }
         XCTAssertEqual(recipes(book), recipes(other))
         for i in 0..<2 {
@@ -142,7 +189,7 @@ final class PrintTests: XCTestCase {
     }
 
     @MainActor
-    func testNewPhotosOpenOnCorrectPairAndSurviveReopening() async throws {
+    func testNewPhotosOpenOnCorrectPageAndSurviveReopening() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let disk = DiaryDisk(url: folder.appendingPathComponent("books.json"))
@@ -153,10 +200,12 @@ final class PrintTests: XCTestCase {
             PhotoDraft(source: "pudding", minute: 619, person: 1)
         ]))
         XCTAssertEqual(destination.0, 10)
-        XCTAssertEqual(destination.1, 1)
+        XCTAssertEqual(destination.1, 0)
+        let next = try XCTUnwrap(store.receive([PhotoDraft(source: "train", minute: 656, person: 0)]))
+        XCTAssertEqual(next.1, 1)
         let reopened = DiaryStore(disk: disk)
         let book = try XCTUnwrap(reopened.archive.current)
-        XCTAssertEqual(book.pictures(at: 10).map(\.minute), [618, 619, 622, 655])
+        XCTAssertEqual(book.pictures(at: 10).map(\.minute), [618, 619, 622, 655, 656])
         XCTAssertEqual(book.picks.count, 3)
         XCTAssertEqual(book.picks, store.archive.current?.picks)
         XCTAssertEqual(reopened.archive, store.archive)

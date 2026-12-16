@@ -15,6 +15,16 @@ struct DiaryNote: Identifiable, Equatable, Codable {
     var person: Int
     var body: String
     var japanese: String?
+    var x: Double?
+    var y: Double?
+    var page: Int?
+
+    mutating func move(x: Double, y: Double, page: Int) {
+        guard x.isFinite, y.isFinite else { return }
+        self.x = min(1, max(0, x))
+        self.y = min(1, max(0, y))
+        self.page = max(0, page)
+    }
 }
 
 struct DiarySticker: Identifiable, Equatable, Codable {
@@ -110,11 +120,29 @@ struct DiaryBook: Equatable, Identifiable, Codable {
         photos.sort { $0.minute < $1.minute }
     }
 
+    static let photosPerPage = 4
+
+    func pageCount(at hour: Int) -> Int {
+        let count = pictures(at: hour).count
+        return max(1, (count + Self.photosPerPage - 1) / Self.photosPerPage)
+    }
+
+    func pagePhotos(at hour: Int, page: Int) -> [DiaryPhoto] {
+        guard (0..<pageCount(at: hour)).contains(page) else { return [] }
+        return Array(pictures(at: hour).dropFirst(page * Self.photosPerPage).prefix(Self.photosPerPage))
+    }
+
+    func pageNotes(at hour: Int, page: Int) -> [DiaryNote] {
+        // A photo deletion may remove the last sheet. Keep its notes accessible.
+        let lastPage = pageCount(at: hour) - 1
+        return scene(at: hour).notes.filter { min(lastPage, max(0, $0.page ?? 0)) == page }
+    }
+
     func spread(for id: UUID) -> (hour: Int, pair: Int)? {
         guard let photo = photos.first(where: { $0.id == id }) else { return nil }
         let hour = photo.minute / 60
         guard let index = pictures(at: hour).firstIndex(where: { $0.id == id }) else { return nil }
-        return (hour, index / 2)
+        return (hour, index / Self.photosPerPage)
     }
 
     @discardableResult mutating func remove(_ id: UUID) -> DiaryPhoto? {

@@ -78,6 +78,38 @@ struct Tape: View {
     }
 }
 
+/// The editor and the printed page use the same card centers, rotations and order.
+struct ScrapbookSlot {
+    let width: CGFloat
+    let height: CGFloat
+    let x: CGFloat
+    let y: CGFloat
+    let angle: Double
+    let left: Bool
+
+    init(index: Int, count: Int, in area: CGRect) {
+        if count <= 2 {
+            let solo = count == 1
+            left = index == 0
+            width = area.width * (solo ? 0.8 : 0.525)
+            height = min(area.height * 0.8, area.width * 0.52 + 31)
+            x = area.minX + area.width * (solo ? 0.50 : left ? 0.266 : 0.735)
+            y = area.minY + area.height * (solo ? 0.50 : left ? 0.445 : 0.55)
+            angle = solo ? -3 : left ? -5 : 5
+        } else {
+            // Three frames give the first shot a panorama. Four keep the same two rows.
+            let panorama = count == 3 && index == 0
+            let bottom = index >= count - 2
+            left = panorama || (count - index).isMultiple(of: 2)
+            width = area.width * (panorama ? 0.87 : 0.485)
+            height = area.height * 0.44
+            x = area.minX + area.width * (panorama ? 0.5 : left ? 0.25 : 0.75)
+            y = area.minY + area.height * ((bottom ? 0.76 : 0.25) + (panorama ? 0 : left ? -0.01 : 0.01))
+            angle = panorama ? -1.5 : bottom ? (left ? 2 : -2.8) : (left ? -3 : 2.2)
+        }
+    }
+}
+
 private struct PastedPhoto: View {
     let lang: Language
     let photo: DiaryPhoto
@@ -182,7 +214,6 @@ struct PhotoSpread: View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
-            let single = photos.count == 1
             ZStack {
                 if photos.isEmpty {
                     Button { action(.add) } label: {
@@ -198,13 +229,11 @@ struct PhotoSpread: View {
                     }
                 }
                 ForEach(Array(photos.enumerated()), id: \.element.id) { index, picture in
-                    let first = index == 0
-                    PastedPhoto(lang: lang, photo: picture, first: first,
-                                width: w * (single ? 0.8 : 0.525), height: min(h * 0.8, w * 0.52 + 31),
-                                action: action)
-                        .rotationEffect(.degrees(single ? -3 : first ? -5 : 5))
-                        .position(x: w * (single ? 0.50 : first ? 0.266 : 0.735),
-                                  y: h * (single ? 0.5 : first ? 0.445 : 0.55))
+                    let slot = ScrapbookSlot(index: index, count: photos.count, in: CGRect(origin: .zero, size: geo.size))
+                    PastedPhoto(lang: lang, photo: picture, first: slot.left,
+                                width: slot.width, height: slot.height, action: action)
+                        .rotationEffect(.degrees(slot.angle))
+                        .position(x: slot.x, y: slot.y)
                 }
                 ForEach(stickers) { item in
                     MovableSticker(item: item, lang: lang, size: geo.size, editing: editing, action: action)
@@ -215,5 +244,136 @@ struct PhotoSpread: View {
             .frame(width: w, height: h)
         }
         .buttonStyle(.plain).foregroundStyle(Theme.ink)
+    }
+}
+
+extension DiaryNote {
+    /// Unplaced notes, including those written in older diaries, start along the paper edges.
+    func placement(at index: Int) -> CGPoint {
+        if let x, let y { return CGPoint(x: x, y: y) }
+        let slots = [CGPoint(x: 0.50, y: 1), CGPoint(x: 0.02, y: 0.24), CGPoint(x: 0.98, y: 0.49),
+                     CGPoint(x: 0.02, y: 0.78), CGPoint(x: 0.96, y: 0.10), CGPoint(x: 0.02, y: 0.57)]
+        let slot = slots[index % slots.count]
+        // Stagger additional stacks so an older note still has an edge to grab.
+        let inset = CGFloat(index / slots.count % 6) * 0.055
+        return CGPoint(x: slot.x + (slot.x < 0.5 ? inset : -inset),
+                       y: slot.y + (slot.y < 0.5 ? inset : -inset))
+    }
+}
+
+/// The same layer renders on the page and in the optional export. Prints omit authors.
+struct ScrapbookNotes: View {
+    let notes: [DiaryNote]
+    var lang: Language = .system
+    var shared = false
+    var page = 0
+    var action: ((DiaryAction) -> Void)?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                    MovableNote(note: note, index: index, lang: lang, page: page, size: proxy.size,
+                                editable: !shared || note.person == 0, action: action)
+                }
+            }
+        }
+    }
+}
+
+/// The coordinate is a fraction of the available travel, so even long notes stay on
+/// the page after rotation, a font change or a differently sized print.
+private struct NotePlacement: Layout {
+    let point: CGPoint
+
+    static func travel(in area: CGSize, note: CGSize) -> CGSize {
+        CGSize(width: max(0, area.width - note.width - 8), height: max(0, area.height - note.height - 8))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let card = subviews.first else { return }
+        let limit = ProposedViewSize(width: min(260, bounds.width * 0.68), height: bounds.height * 0.52)
+        let travel = Self.travel(in: bounds.size, note: card.sizeThatFits(limit))
+        card.place(at: CGPoint(x: bounds.minX + 4 + travel.width * point.x,
+                               y: bounds.minY + 4 + travel.height * point.y), anchor: .topLeading, proposal: limit)
+    }
+}
+
+private struct MovableNote: View {
+    let note: DiaryNote
+    let index: Int
+    let lang: Language
+    let page: Int
+    let size: CGSize
+    let editable: Bool
+    let action: ((DiaryAction) -> Void)?
+    @State private var measured: CGSize = .zero
+    @GestureState private var drag: CGSize = .zero
+
+    private func moved(_ delta: CGSize) -> CGPoint {
+        let initial = note.placement(at: index)
+        let travel = NotePlacement.travel(in: size, note: measured)
+        return CGPoint(x: min(1, max(0, initial.x + delta.width / max(1, travel.width))),
+                       y: min(1, max(0, initial.y + delta.height / max(1, travel.height))))
+    }
+
+    private func save(_ delta: CGSize) {
+        guard editable, let action else { return }
+        var next = note
+        let point = moved(delta)
+        next.move(x: point.x, y: point.y, page: page)
+        action(.moveNote(next))
+    }
+
+    private var paper: some View {
+        HStack(alignment: .center, spacing: 6) {
+            if action != nil { AvatarView(person: note.person, size: 21) }
+            Text(verbatim: note.body)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                .lineLimit(5).minimumScaleFactor(0.78)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Theme.paper, in: RoundedRectangle(cornerRadius: 3))
+        .shadow(color: Theme.ink.opacity(0.19), radius: drag == .zero ? 2 : 5, y: drag == .zero ? 2 : 5)
+        .overlay(alignment: .topLeading) {
+            Tape(left: index.isMultiple(of: 2)).frame(width: 32, height: 10).offset(x: 5, y: -5)
+        }
+        .rotationEffect(.degrees(index.isMultiple(of: 2) ? -2 : 2))
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        let point = moved(drag)
+        NotePlacement(point: point) {
+            if let action {
+                let button = Button { action(editable ? .editNote(note.id) : .note) } label: { paper }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("diary.note." + note.id.uuidString)
+                    .accessibilityLabel(lang.name(note.person) + " " + note.body)
+                if editable {
+                    button
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { measured = $0 }
+                        .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                            .updating($drag) { value, state, _ in state = value.translation }
+                            .onEnded { value in save(value.translation) })
+                        .accessibilityHint(lang("눌러서 수정하거나 끌어서 옮겨요", "タップで編集、ドラッグで移動"))
+                        .accessibilityValue("\(Int(point.x * 100))%, \(Int(point.y * 100))%")
+                        .accessibilityAction(named: lang("왼쪽으로", "左へ")) { save(CGSize(width: -24, height: 0)) }
+                        .accessibilityAction(named: lang("오른쪽으로", "右へ")) { save(CGSize(width: 24, height: 0)) }
+                        .accessibilityAction(named: lang("위로", "上へ")) { save(CGSize(width: 0, height: -24)) }
+                        .accessibilityAction(named: lang("아래로", "下へ")) { save(CGSize(width: 0, height: 24)) }
+                } else {
+                    button
+                }
+            } else {
+                paper
+            }
+        }
+        .zIndex(drag == .zero ? 0 : 1)
     }
 }

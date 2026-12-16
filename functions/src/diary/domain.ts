@@ -41,17 +41,26 @@ function timeZone(value: unknown) {
 }
 
 const kinds = ["train", "soda", "shell", "sun", "cherry", "heart", "flower", "camera"];
+function position(x: unknown, y: unknown) {
+  requireValid(typeof x === "number" && x >= 0 && x <= 1 && typeof y === "number" && y >= 0 && y <= 1);
+  return { x, y };
+}
+
 function note(value: unknown) {
-  const { id, body, uid } = fields(value, ["id", "body", "uid"]);
+  const { id, body, uid, x, y, page } = fields(value, ["id", "body", "uid", "x", "y", "page"]);
   requireValid(typeof uid === "string" && uid.length && uid.length <= 128);
-  return { id: uuid(id), body: text(body, 56), uid };
+  // Older notes have no placement. Omit missing values so Firestore can still store them.
+  return {
+    id: uuid(id), body: text(body, 56), uid,
+    ...(x === undefined && y === undefined ? {} : position(x, y)),
+    ...(page === undefined ? {} : { page: integer(page, 0, 49) }),
+  };
 }
 
 function sticker(value: unknown) {
   const { id, kind, x, y } = fields(value, ["id", "kind", "x", "y"]);
   requireValid(typeof kind === "string" && kinds.includes(kind));
-  requireValid(typeof x === "number" && x >= 0 && x <= 1 && typeof y === "number" && y >= 0 && y <= 1);
-  return { id: uuid(id), kind, x, y };
+  return { id: uuid(id), kind, ...position(x, y) };
 }
 
 function items<T extends { id: string }>(value: unknown, decode: (item: unknown) => T) {
@@ -106,9 +115,10 @@ export function command(input: unknown) {
   requireValid(input && typeof input === "object");
   const { action } = input as Fields;
   const read = (...keys: string[]) => fields(input, ["action", ...keys]);
-  if (action === "join") {
-    const { token, name } = read("token", "name");
+  if (action === "join" || action === "preview") {
+    const { token, name } = action === "preview" ? read("token") : read("token", "name");
     requireValid(typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token));
+    if (action === "preview") return { action, token } as const;
     return { action, token, name: text(name, 30) } as const;
   }
   const id = uuid((input as Fields).id);
@@ -166,7 +176,8 @@ export function editScene(book: Snapshot, uid: string, edit: Extract<Command, { 
   const before = others(previous);
   const after = others(next);
   if (before.length !== after.length || before.some((note, i) =>
-    note.id !== after[i].id || note.uid !== after[i].uid || note.body !== after[i].body)) {
+    note.id !== after[i].id || note.uid !== after[i].uid || note.body !== after[i].body ||
+    note.page !== after[i].page || note.x !== after[i].x || note.y !== after[i].y)) {
     throw new DiaryError(403, "forbidden");
   }
   const pages = book.scenes.filter(page => page.hour !== next.hour);

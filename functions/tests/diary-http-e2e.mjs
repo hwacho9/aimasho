@@ -52,9 +52,28 @@ console.log("PASS Authenticated writes, idempotent creation and member-only read
 const first = await call(owner, invite);
 assert.match(first.token, /^[A-Za-z0-9_-]{43}$/);
 assert.ok(first.expiresAt > Date.now() / 1000 && first.expiresAt <= Date.now() / 1000 + 86400);
+const preview = { action: "preview", token: first.token };
+const expected = {
+  id, title: create.title, memberCount: 1, joined: false, redeemed: false, expiresAt: first.expiresAt,
+};
+await call(null, preview, 401);
+await call(outsider, { ...preview, token: "Q".repeat(43) }, 410);
+const visible = await request(peer, preview);
+assert.equal(visible.status, 200);
+assert.equal(visible.headers.get("cache-control"), "private, no-store");
+assert.deepEqual(await visible.json(), expected);
+assert.deepEqual(await call(owner, preview), { ...expected, joined: true });
+assert.deepEqual(await call(owner, read), initial);
+await call(peer, read, 403);
+console.log("PASS Preview shows only the title and invite status without joining, caching, or consuming");
+
 const join = { action: "join", token: first.token, name: "ゆい" };
 const accepted = await call(peer, join);
 assert.deepEqual(accepted.members.map(m => m.uid), [owner.uid, peer.uid]);
+for (const member of [peer, owner]) {
+  assert.deepEqual(await call(member, preview), { ...expected, memberCount: 2, joined: true, redeemed: true });
+}
+await call(outsider, preview, 410);
 assert.deepEqual(await call(peer, join), accepted);
 await call(peer, invite, 403);
 await call(outsider, join, 410);
@@ -64,6 +83,7 @@ await call(outsider, alreadyJoined, 410);
 const second = await call(owner, invite);
 const trailing = await call(another, { ...join, token: second.token, name: "민지" });
 assert.equal(trailing.members.length, 3);
+await call(another, preview, 410);
 console.log("PASS Owner-issued single-use invitations, retry and group membership");
 
 const photoID = uuid();
@@ -114,11 +134,19 @@ await call(peer, edit, 409);
 const latest = { ...edit, revision: written.revision };
 await call(peer, { ...latest, scene: { ...scene, notes: [] } }, 403);
 await call(peer, { ...latest, scene: { ...scene, notes: [{ ...note, body: "tampered" }] } }, 403);
+const placed = { ...note, x: 0.2, y: 0.95, page: 0 };
+const pin = { ...latest, scene: { ...scene, notes: [placed] } };
+await call(peer, pin, 403);
+const pinned = await call(owner, pin);
+assert.deepEqual(pinned.scenes[0].notes, [placed]);
+for (const changed of [note, { ...placed, x: 0.5 }, { ...placed, page: 1 }]) {
+  await call(peer, { ...edit, revision: pinned.revision, scene: { ...scene, notes: [changed] } }, 403);
+}
 const shared = {
   ...scene, stickers: [{ id: uuid(), kind: "shell", x: 0.6, y: 0.7 }],
-  notes: [note, { id: uuid(), uid: peer.uid, body: "다시 오자" }],
+  notes: [placed, { id: uuid(), uid: peer.uid, body: "다시 오자", x: 0.5, y: 0.8, page: 0 }],
 };
-const decorated = await call(peer, { ...latest, scene: shared });
+const decorated = await call(peer, { ...edit, revision: pinned.revision, scene: shared });
 assert.deepEqual(decorated.scenes, [shared]);
 assert.deepEqual(await call(another, read), decorated);
 assert.deepEqual(await call(owner, { ...read, revision: removed.revision }), decorated);

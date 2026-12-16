@@ -44,9 +44,30 @@ final class DiaryTests: XCTestCase {
         book.retime(last.id, minute: 1440)
         XCTAssertEqual(book.hours, [10, 15])
         XCTAssertEqual(book.spread(for: last.id)?.hour, 10)
-        XCTAssertEqual(book.spread(for: last.id)?.pair, 1)
+        XCTAssertEqual(book.spread(for: last.id)?.pair, 0)
         XCTAssertEqual(book.picks.first?.minute, 620)
         XCTAssertEqual(book.scene(at: 15).title, "At the beach")
+    }
+
+    func testFourPerPageAndMovableNotesSurviveArchiveAndShrinkingPages() throws {
+        var book = try emptyBook()
+        let shots = (0..<5).map { DiaryPhoto(source: "soda", minute: 600 + $0, person: 0) }
+        book.add(shots)
+        XCTAssertEqual(book.pageCount(at: 10), 2)
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0), Array(shots.prefix(4)))
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 1), [shots[4]])
+        XCTAssertEqual(book.spread(for: shots[3].id)?.pair, 0)
+        XCTAssertEqual(book.spread(for: shots[4].id)?.pair, 1)
+        var note = DiaryNote(person: 0, body: "Cafe")
+        note.move(x: 0.3, y: 0.68, page: 1)
+        book.edit(10) { $0.notes = [note] }
+        let data = try JSONEncoder().encode(book)
+        book = try JSONDecoder().decode(DiaryBook.self, from: data)
+        XCTAssertTrue(book.pageNotes(at: 10, page: 0).isEmpty)
+        XCTAssertEqual(book.pageNotes(at: 10, page: 1), [note])
+        book.remove(shots[4].id)
+        XCTAssertEqual(book.pageNotes(at: 10, page: 0), [note])
+        XCTAssertTrue(book.pagePhotos(at: 10, page: 1).isEmpty)
     }
 
     func testClockBoundariesStableOrderAndInvalidOrDuplicatePhotos() throws {
@@ -194,7 +215,7 @@ final class DiaryTests: XCTestCase {
         for index in 0..<3 {
             let spread = await store.capture(photo, at: shutter, lang: .ko)
             XCTAssertEqual(spread?.hour, 10)
-            XCTAssertEqual(spread?.pair, index / 2)
+            XCTAssertEqual(spread?.pair, index / DiaryBook.photosPerPage)
         }
         let restored = try XCTUnwrap(disk.load())
         let personal = try XCTUnwrap(restored.current)
