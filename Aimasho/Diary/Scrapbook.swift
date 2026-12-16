@@ -97,7 +97,7 @@ private struct PastedPhoto: View {
             .accessibilityIdentifier("diary.photo." + photo.time)
             HStack(spacing: 4) {
                 if !first { Spacer(minLength: 0) }
-                AvatarView(person: photo.person, size: 18)
+                if width >= 128 { AvatarView(person: photo.person, size: 18) }
                 Text(lang.name(photo.person)).font(.system(size: 12, weight: .bold))
                 Text(photo.time).font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.muted).fixedSize()

@@ -117,7 +117,7 @@ struct DiaryPage: View {
         HStack(spacing: 6) {
             Button { action(.edit) } label: {
                 Text(scene.title.isEmpty ? lang("이 순간에 제목 붙이기", "この瞬間にタイトルを") : scene.title)
-                    .font(.system(size: width > 430 ? 26 : 21, weight: .heavy, design: .rounded))
+                    .font(.system(size: width > 430 ? 26 : min(21, contentWidth * 0.077), weight: .heavy, design: .rounded))
                     .tracking(-0.7).lineLimit(2).minimumScaleFactor(0.78)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -170,7 +170,15 @@ struct DiaryPage: View {
         }.rotationEffect(.degrees(-1)).accessibilityIdentifier("diary.notes")
     }
 
-    private var controls: some View {
+    @ViewBuilder private var controls: some View {
+        if contentWidth < 265 {
+            actionBar.labelStyle(.titleOnly)
+        } else {
+            actionBar
+        }
+    }
+
+    private var actionBar: some View {
         HStack(spacing: 5) {
             Button { action(.note) } label: {
                 Label(lang("한마디", "ひと言"), systemImage: "pencil").frame(minHeight: 44)
@@ -182,7 +190,7 @@ struct DiaryPage: View {
             Spacer(minLength: 1)
             Button { action(.add) } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "plus")
+                    if contentWidth >= 225 { Image(systemName: "plus") }
                     Text(book.isSample ? lang("오늘 추가", "今日に追加") : lang("사진 추가", "写真を追加"))
                 }
             }
