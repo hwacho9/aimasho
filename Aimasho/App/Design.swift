@@ -38,8 +38,22 @@ struct AvatarView: View {
     let person: Int
     var size: CGFloat = 30
     var body: some View {
-        Resources.artwork("avatar-\(person)").resizable().scaledToFit()
-            .frame(width: size, height: size).clipShape(Circle()).accessibilityHidden(true)
+        Group {
+            if person > 3 {
+                let hue = (Double(person) * 0.618).truncatingRemainder(dividingBy: 1)
+                let initial = CompanionDirectory.nickname(person)?.prefix(1) ?? "?"
+                ZStack {
+                    Circle().fill(Color(hue: hue, saturation: 0.25, brightness: 0.98))
+                    Text(String(initial).uppercased())
+                        .font(.system(size: size * 0.52, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                }
+            } else {
+                Resources.artwork("avatar-\(person)").resizable().scaledToFit()
+            }
+        }
+        .frame(width: size, height: size).clipShape(Circle()).accessibilityHidden(true)
     }
 }
 

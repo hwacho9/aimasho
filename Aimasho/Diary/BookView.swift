@@ -67,6 +67,16 @@ struct BookView: View {
                     Text(lang("사진첩", "アルバム"))
                 }.frame(minHeight: 44)
             }.accessibilityIdentifier("diary.library")
+            if !book.isSample {
+                Button { action(.companions) } label: {
+                    Image(systemName: book.people.count > 1 ? "person.2.fill" : "person.badge.plus")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(lang("함께한 친구 수정", "一緒にいた友だちを編集"))
+                .accessibilityValue(book.people.filter { $0 > 0 }.map(lang.name).joined(separator: ", "))
+                .accessibilityIdentifier("diary.companions")
+            }
             Spacer(minLength: 1)
             Button { action(.capture) } label: {
                 CaptureLabel(lang: lang)
@@ -130,7 +140,7 @@ struct BookView: View {
             bookTitle(wide: true)
             HStack(spacing: 8) {
                 HStack(spacing: -5) {
-                    ForEach(book.people, id: \.self) { AvatarView(person: $0, size: 26) }
+                    ForEach(book.people.prefix(4), id: \.self) { AvatarView(person: $0, size: 26) }
                 }
                 Text(book.people.map(lang.name).joined(separator: " · "))
                     .lineLimit(1).font(.subheadline).foregroundStyle(Theme.muted)

@@ -15,7 +15,7 @@ struct AimashoApp: App {
 }
 
 private enum Panel: String, Identifiable {
-    case library, newBook, add, today, note, photo, export, recap, stationery, settings
+    case library, newBook, companions, add, today, note, photo, export, recap, stationery, settings
     var id: String { rawValue }
 }
 
@@ -46,6 +46,8 @@ private struct SaveWarning: ViewModifier {
 struct DiaryRoot: View {
     @StateObject private var store: DiaryStore
     @AppStorage("diary.language", store: .diaryPreferences) private var language = Language.system.rawValue
+    @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
+    @State private var group: CompanionGroup?
     @State private var selectedHour: Int?
     @State private var pair = 0
     @State private var editing = false
@@ -103,11 +105,14 @@ struct DiaryRoot: View {
                         newBookDay = date
                         panel = .newBook
                     }, capture: startCapture, importToday: beginTodayImport,
-                    library: { panel = .library }, settings: { panel = .settings })
+                    library: { selected in
+                        group = selected
+                        panel = .library
+                    }, settings: { panel = .settings })
                     .navigationDestination(isPresented: $showingDiary) {
                         if let current {
                             BookView(lang: lang, book: current, hour: hour, pair: page, editing: editing, action: handle)
-                                .id([current.id.uuidString] + current.people.map(lang.name))
+                                .id([current.id.uuidString, String(contactsRevision)] + current.people.map(lang.name))
                                 .navigationBarBackButtonHidden()
                         }
                     }
@@ -242,20 +247,25 @@ struct DiaryRoot: View {
         }
     }
 
-    private func editBook(_ id: UUID, title: String, date: Date) -> Bool {
-        store.commit { library in
-            guard let index = library.books.firstIndex(where: { $0.id == id && !$0.isSample }) else { return }
-            library.books[index].title = title
-            library.books[index].date = date
-            library.books[index].dayZone = TimeZone.current.identifier
+    private func editBook(_ id: UUID, title: String, date: Date, people: [Int]) -> Bool {
+        guard var book = store.archive.books.first(where: { $0.id == id }),
+              book.changeCompanions(people) else { return false }
+        book.title = title
+        if book.calendarDate() != date {
+            book.date = date
+            book.dayZone = TimeZone.current.identifier
+        }
+        return store.commit { library in
+            if let index = library.books.firstIndex(where: { $0.id == id }) { library.books[index] = book }
         }
     }
 
     @ViewBuilder private func sheet(for item: Panel) -> some View {
         switch item {
-        case .newBook:
+        case .newBook, .companions:
             NavigationStack {
-                LibraryEditor(lang: lang, book: nil, day: newBookDay, create: create, edit: editBook)
+                LibraryEditor(lang: lang, book: item == .companions ? current : nil, day: newBookDay,
+                              create: create, edit: editBook)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(lang("취소", "キャンセル")) { transition() }
@@ -268,7 +278,7 @@ struct DiaryRoot: View {
             SettingsSheet(lang: lang) { language = (lang == .ko ? Language.ja : .ko).rawValue }
         case .library:
             LibraryView(lang: lang, books: store.archive.books.map { $0.localized(lang) },
-                        activeID: store.archive.activeID, open: open,
+                        activeID: store.archive.activeID, group: $group, open: open,
                         create: create,
                         delete: { id in
                             let deletingOpenBook = current?.id == id
@@ -356,10 +366,14 @@ struct DiaryRoot: View {
     private func handle(_ action: DiaryAction) {
         switch action {
         case .home:
+            group = nil
             editing = false
             feedback = nil
             showingDiary = false
-        case .library: panel = .library
+        case .library:
+            if let current, group?.matches(current) != true { group = nil }
+            panel = .library
+        case .companions: panel = .companions
         case .capture: startCapture()
         case .stationery: panel = .stationery
         case .recap: panel = .recap

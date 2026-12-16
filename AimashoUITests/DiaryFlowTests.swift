@@ -178,6 +178,76 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testPinnedGroupShortcutPrefillsCompanionsAndCountsDiaries() {
+        let app = launch()
+        tap("home.new", in: app)
+        let title = app.textFields["library.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Seaside")
+        tap("editor.person.1", in: app)
+        tap("editor.person.2", in: app)
+        tap("library.create", in: app)
+        tap("photo.sample.soda", in: app)
+        tap("photo.add", in: app)
+        XCTAssertTrue(app.buttons["diary.photo.12:40"].waitForExistence(timeout: 6))
+        tap("diary.home", in: app)
+
+        XCTAssertTrue(app.buttons["home.group.1"].waitForExistence(timeout: 5))
+        tap("home.group.1-2", in: app)
+        tap("library.pin", in: app)
+        XCTAssertTrue(app.buttons["library.unpin"].waitForExistence(timeout: 5))
+        snapshot("aimasho-group", in: app)
+
+        tap("library.new", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["editor.person.1"].isSelected)
+        XCTAssertTrue(app.buttons["editor.person.2"].isSelected)
+        title.tap()
+        title.typeText("Weekend")
+        tap("library.create", in: app)
+        tap("photo.sample.crossing", in: app)
+        tap("photo.add", in: app)
+        XCTAssertTrue(app.buttons["diary.photo.10:18"].waitForExistence(timeout: 6))
+        tap("diary.home", in: app)
+
+        let group = app.buttons["home.group.1-2"]
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertTrue((group.value as? String)?.contains("2") == true)
+        snapshot("aimasho-friends", in: app)
+    }
+
+    @MainActor
+    func testTagAnExistingDiaryWithANewLocalFriend() {
+        let app = launch()
+        tap("home.import", in: app)
+        tap("photo.sample.pudding", in: app)
+        tap("photo.add", in: app)
+        XCTAssertTrue(app.buttons["diary.photo.12:42"].waitForExistence(timeout: 6))
+        tap("diary.companions", in: app)
+        tap("editor.addFriend", in: app)
+        let dialog = app.alerts.firstMatch
+        let field = dialog.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Ren")
+        dialog.buttons["추가"].tap()
+        let ren = app.buttons["editor.person.4"]
+        XCTAssertTrue(ren.waitForExistence(timeout: 5))
+        XCTAssertTrue(ren.isSelected)
+        tap("library.save", in: app)
+        tap("diary.home", in: app)
+        let shortcut = app.buttons["home.group.4"]
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        XCTAssertEqual(shortcut.label, "Ren")
+        tap("home.group.4", in: app)
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.book.'")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 5))
+        book.tap()
+        XCTAssertTrue(app.buttons["diary.photo.12:42"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor
     func testSameDayDiariesCanBeDistinguishedByFirstPhotoTime() {
         let app = launch()
         for (sample, time) in [("crossing", "10:18"), ("soda", "12:40")] {

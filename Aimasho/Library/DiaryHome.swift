@@ -7,10 +7,12 @@ struct DiaryHome: View {
     let newBook: (Date) -> Void
     let capture: () -> Void
     let importToday: () -> Void
-    let library: () -> Void
+    let library: (CompanionGroup?) -> Void
     let settings: () -> Void
 
     @Environment(\.scenePhase) private var phase
+    @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
+    var pins = CompanionPins()
     @State private var now = Date()
     @State private var month = Date()
     @State private var outings: [DiaryBook] = []
@@ -18,6 +20,7 @@ struct DiaryHome: View {
 
     var body: some View {
         let index = DiaryHomeIndex(archive: archive, now: now)
+        let shelves = CompanionShelf.shelves(books: archive.books, pinned: pins.ids, knownPeople: Set(CompanionDirectory.ids))
         GeometryReader { proxy in
             let wide = proxy.size.width >= 790
             let margin: CGFloat = wide ? 30 : (proxy.size.width < 360 ? 15 : 20)
@@ -32,6 +35,9 @@ struct DiaryHome: View {
                         VStack(spacing: 22) {
                             TodayCard(lang: lang, now: now, book: index.today, width: column,
                                       capture: capture, importToday: importToday, open: open)
+                            if !shelves.isEmpty {
+                                shortcuts(shelves)
+                            }
                             shelf(index, width: column)
                         }
                         .frame(width: column)
@@ -112,6 +118,51 @@ struct DiaryHome: View {
             }
     }
 
+    private func shortcuts(_ shelves: [CompanionShelf]) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            heading(lang("친구별 사진첩", "友だち別アルバム"))
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 9) {
+                    ForEach(shelves) { shelf in
+                        let pinned = pins.ids.contains(shelf.id)
+                        let name = shelf.group.title(lang)
+                        let count = lang("일기 \(shelf.books.count)권", "日記 \(shelf.books.count)冊")
+                        Button { library(shelf.group) } label: {
+                            VStack(spacing: 4) {
+                                CompanionFaces(group: shelf.group)
+                                Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                                Text(count).font(.caption2.weight(.medium)).foregroundStyle(Theme.muted)
+                            }
+                            .padding(.horizontal, 11).padding(.vertical, 8)
+                            .frame(minWidth: shelf.group.people.count > 1 ? 108 : 88, maxWidth: 156)
+                            .background(pinned ? Theme.linen : .white, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.teal.opacity(pinned ? 0.36 : 0.12)))
+                            .overlay(alignment: .topTrailing) {
+                                if pinned {
+                                    Image(systemName: "pin.fill").font(.caption2.bold())
+                                        .foregroundStyle(Theme.coral).rotationEffect(.degrees(20)).padding(7)
+                                }
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .accessibilityLabel(name)
+                        .accessibilityValue(pinned ? lang("고정됨, ", "固定済み、") + count : count)
+                        .accessibilityIdentifier("home.group." + shelf.id)
+                        .contextMenu {
+                            Button { pins.toggle(shelf.group) } label: {
+                                Label(pinned ? lang("고정 해제", "固定を解除") : lang("홈에 고정", "ホームに固定"),
+                                      systemImage: pinned ? "pin.slash" : "pin")
+                            }
+                        }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
+            .id("\(contactsRevision):\(shelves.first?.id ?? "")")
+        }
+    }
+
     private func shelf(_ index: DiaryHomeIndex, width: CGFloat) -> some View {
         let demo = index.recent.isEmpty && !index.examples.isEmpty
         let books = demo ? index.examples : index.recent
@@ -123,7 +174,7 @@ struct DiaryHome: View {
             HStack {
                 heading(demo ? lang("예시 일기", "サンプル日記") : lang("최근 일기", "最近の日記"))
                 Spacer()
-                Button(action: library) {
+                Button { library(nil) } label: {
                     HStack(spacing: 4) {
                         Text(lang("사진첩 전체", "アルバム一覧"))
                         Image(systemName: "chevron.right").font(.caption2.bold())
@@ -222,6 +273,24 @@ struct DiaryHome: View {
             }
             .accessibilityIdentifier("home.memory")
         }
+    }
+}
+
+struct CompanionFaces: View {
+    let group: CompanionGroup
+
+    var body: some View {
+        HStack(spacing: -9) {
+            ForEach(group.people.prefix(3), id: \.self) { id in
+                AvatarView(person: id, size: 34)
+                    .overlay(Circle().stroke(.white, lineWidth: 2))
+            }
+            if group.people.count > 3 {
+                Text("+\(group.people.count - 3)").font(.caption2.bold())
+                    .frame(width: 32, height: 32).background(Theme.linen, in: Circle())
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

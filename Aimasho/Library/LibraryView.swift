@@ -1,34 +1,54 @@
 import SwiftUI
 
+extension CompanionGroup {
+    func title(_ lang: Language) -> String {
+        people.map(lang.name).joined(separator: " · ")
+    }
+}
+
+struct CompanionPins: DynamicProperty {
+    @AppStorage("diary.pinnedCompanions", store: .diaryPreferences) private var saved = ""
+
+    var ids: Set<String> { Set(saved.split(separator: ",").map(String.init)) }
+
+    func toggle(_ group: CompanionGroup) {
+        var next = ids
+        if !next.insert(group.id).inserted { next.remove(group.id) }
+        saved = next.sorted().joined(separator: ",")
+    }
+}
+
 struct LibraryView: View {
     let lang: Language
     let books: [DiaryBook]
     let activeID: UUID?
+    @Binding var group: CompanionGroup?
     let open: (UUID) -> Void
     let create: (String, Date, [Int]) -> Void
     let delete: (UUID) -> Void
     let capture: () -> Void
-    let edit: (UUID, String, Date) -> Bool
+    let edit: (UUID, String, Date, [Int]) -> Bool
 
+    var pins = CompanionPins()
     @Environment(\.dismiss) private var dismiss
     @State private var calendarVisible = false
     @State private var month = Date()
     @State private var day: Date?
-    @State private var friend = 0
     @State private var query = ""
     @State private var showingEditor = false
     @State private var editing: DiaryBook?
     @State private var removal: DiaryBook?
 
     private var filtering: Bool {
-        friend != 0 || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         let index = LibraryIndex(books: books, month: calendarVisible ? month : nil,
-                                 day: day, query: query, friend: friend)
+                                 day: day, query: query, group: group)
         NavigationStack {
             VStack(spacing: 0) {
+                if let group { groupBar(group) }
                 filters
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
@@ -68,7 +88,8 @@ struct LibraryView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         if !calendarVisible {
-                            month = books.first { $0.id == activeID && !$0.isSample }?.calendarDate() ?? .now
+                            month = index.books.first { $0.id == activeID }?.calendarDate()
+                                ?? index.books.first?.calendarDate() ?? .now
                         }
                         day = nil
                         calendarVisible.toggle()
@@ -80,8 +101,8 @@ struct LibraryView: View {
                 }
             }
             .navigationDestination(isPresented: $showingEditor) {
-                LibraryEditor(lang: lang, book: editing, day: day, create: create) { id, title, newDate in
-                    guard edit(id, title, newDate) else { return false }
+                LibraryEditor(lang: lang, book: editing, day: day, group: group, create: create) { id, title, newDate, people in
+                    guard edit(id, title, newDate, people) else { return false }
                     if calendarVisible {
                         month = newDate
                         day = newDate
@@ -106,6 +127,42 @@ struct LibraryView: View {
         .environment(\.locale, lang.locale)
     }
 
+    private func groupBar(_ group: CompanionGroup) -> some View {
+        let pinned = pins.ids.contains(group.id)
+        return HStack(spacing: 12) {
+            CompanionFaces(group: group)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group.title(lang)).font(.headline).lineLimit(2)
+                Text(group.people.count == 1
+                     ? lang("같이 보낸 모든 날", "一緒に過ごした日")
+                     : lang("이 멤버로 만난 날", "このメンバーで過ごした日"))
+                    .font(.caption).foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 0)
+            Button { pins.toggle(group) } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: pinned ? "pin.fill" : "pin").font(.body.bold())
+                    Text(pinned ? lang("고정 해제", "解除") : lang("홈 고정", "固定")).font(.caption2.bold())
+                }
+                .fixedSize().frame(minWidth: 50, minHeight: 44)
+                .foregroundStyle(pinned ? Theme.coral : Theme.teal)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(pinned ? "library.unpin" : "library.pin")
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .background(Theme.linen.opacity(0.6))
+    }
+
+    private func choose(_ value: CompanionGroup?) {
+        group = value
+        day = nil
+        query = ""
+        if calendarVisible {
+            month = LibraryIndex(books: books, group: value).books.first?.calendarDate() ?? .now
+        }
+    }
+
     private var filters: some View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -125,18 +182,24 @@ struct LibraryView: View {
             .frame(minHeight: 44)
             .background(Theme.ink.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
             Menu {
-                ForEach(0..<4, id: \.self) { id in
-                    Button { friend = id } label: {
-                        let name = id == 0 ? lang("모든 사람", "すべて") : lang.name(id)
-                        if friend == id { Label(name, systemImage: "checkmark") }
-                        else { Text(name) }
+                Button(lang("전체 사진첩", "すべての日記")) { choose(nil) }
+                    .accessibilityIdentifier("library.filter.0")
+                Section(lang("친구", "友だち")) {
+                    ForEach(CompanionDirectory.ids, id: \.self) { id in
+                        filterButton(CompanionGroup([id]))
                     }
-                    .accessibilityIdentifier("library.filter.\(id)")
+                }
+                let groups = CompanionShelf.shelves(books: books, pinned: pins.ids,
+                                                    knownPeople: Set(CompanionDirectory.ids))
+                    .filter { $0.group.people.count > 1 }
+                if !groups.isEmpty {
+                    Section(lang("모임", "グループ")) {
+                        ForEach(groups) { filterButton($0.group) }
+                    }
                 }
             } label: {
                 HStack(spacing: 4) {
-                    if friend == 0 { Image(systemName: "person.2") }
-                    else { Text(lang.name(friend)).lineLimit(1).frame(maxWidth: 72) }
+                    Image(systemName: group == nil ? "person.2" : "person.2.fill")
                     Image(systemName: "chevron.down").font(.caption2.bold())
                 }
                 .padding(.horizontal, 11).frame(minHeight: 44)
@@ -146,10 +209,19 @@ struct LibraryView: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel(lang("함께한 사람", "一緒にいた人"))
-            .accessibilityValue(friend == 0 ? lang("전체", "すべて") : lang.name(friend))
+            .accessibilityValue(group?.title(lang) ?? lang("전체", "すべて"))
+            .accessibilityIdentifier("library.people")
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .background(Theme.paper)
+    }
+
+    private func filterButton(_ value: CompanionGroup) -> some View {
+        Button { choose(value) } label: {
+            if group == value { Label(value.title(lang), systemImage: "checkmark") }
+            else { Text(value.title(lang)) }
+        }
+        .accessibilityIdentifier("library.filter.\(value.id)")
     }
 
     private var shelfTitle: String {
@@ -193,7 +265,7 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
             if filtering {
                 Text(lang("일기를 찾지 못했어요", "日記が見つかりません")).font(.headline)
-                Button(lang("필터 지우기", "絞り込みを解除")) { query = ""; friend = 0 }
+                Button(lang("검색어 지우기", "検索をクリア")) { query = "" }
                     .buttonStyle(.plain).foregroundStyle(Theme.teal)
             } else if let day {
                 let label = day.formatted(.dateTime.month().day().locale(lang.locale))
@@ -221,16 +293,19 @@ struct LibraryView: View {
     private var actions: some View {
         HStack(spacing: 10) {
             Button(action: startBook) {
-                Label(lang("새 일기", "新しい日記"), systemImage: "plus").frame(maxWidth: .infinity)
+                Label(group == nil ? lang("새 일기", "新しい日記") : lang("이 멤버로 새 일기", "このメンバーで新しい日記"),
+                      systemImage: "plus").frame(maxWidth: .infinity)
             }
             .buttonStyle(ActionPill(tint: Theme.teal))
             .accessibilityIdentifier("library.new")
             #if os(iOS)
-            Button(action: capture) {
-                Label(lang("오늘 찍기", "今日を撮る"), systemImage: "camera.fill").frame(maxWidth: .infinity)
+            if group == nil {
+                Button(action: capture) {
+                    Label(lang("오늘 찍기", "今日を撮る"), systemImage: "camera.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(ActionPill())
+                .accessibilityIdentifier("library.capture")
             }
-            .buttonStyle(ActionPill())
-            .accessibilityIdentifier("library.capture")
             #endif
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
@@ -294,7 +369,7 @@ private struct LibraryBookCard: View {
             Menu {
                 if !book.isSample {
                     Button(action: edit) {
-                        Label(lang("제목과 날짜 수정", "タイトルと日付を編集"), systemImage: "pencil")
+                        Label(lang("제목·날짜·친구 수정", "タイトル・日付・友だちを編集"), systemImage: "pencil")
                     }.accessibilityIdentifier("library.edit")
                 }
                 Button(role: .destructive, action: delete) {

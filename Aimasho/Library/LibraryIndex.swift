@@ -1,5 +1,56 @@
 import Foundation
 
+/// A friend's shelf includes every outing with them. A group is an exact set of companions.
+struct CompanionGroup: Hashable, Identifiable {
+    let people: [Int]
+    var id: String { people.map(String.init).joined(separator: "-") }
+
+    init(_ people: [Int]) {
+        self.people = Set(people.filter { $0 > 0 }).sorted()
+    }
+
+    func matches(_ book: DiaryBook) -> Bool {
+        guard !book.isSample, let first = people.first else { return false }
+        if people.count == 1 { return book.people.contains(first) }
+        return self == CompanionGroup(book.people)
+    }
+}
+
+struct CompanionShelf: Identifiable {
+    let group: CompanionGroup
+    let books: [DiaryBook]
+    var id: String { group.id }
+
+    static func shelves(books: [DiaryBook], pinned: Set<String>, knownPeople: Set<Int> = []) -> [CompanionShelf] {
+        var grouped: [CompanionGroup: [DiaryBook]] = [:]
+        for key in pinned {
+            let group = CompanionGroup(key.split(separator: "-").compactMap { Int($0) })
+            if !group.people.isEmpty, group.id == key, knownPeople.isSuperset(of: group.people) {
+                grouped[group] = []
+            }
+        }
+        let ordered = books.filter { !$0.isSample }.sorted { $0.calendarDate() > $1.calendarDate() }
+        for book in ordered {
+            let group = CompanionGroup(book.people)
+            for person in group.people {
+                grouped[CompanionGroup([person]), default: []].append(book)
+            }
+            if group.people.count > 1 {
+                grouped[group, default: []].append(book)
+            }
+        }
+        return grouped.map { CompanionShelf(group: $0.key, books: $0.value) }.sorted { lhs, rhs in
+            let leftPinned = pinned.contains(lhs.id)
+            if leftPinned != pinned.contains(rhs.id) { return leftPinned }
+            if lhs.books.count != rhs.books.count { return lhs.books.count > rhs.books.count }
+            let leftDate = lhs.books.first?.calendarDate() ?? .distantPast
+            let rightDate = rhs.books.first?.calendarDate() ?? .distantPast
+            if leftDate != rightDate { return leftDate > rightDate }
+            return lhs.id < rhs.id
+        }
+    }
+}
+
 /// The calendar counts the user's entries only. Examples stay on the all-books shelf.
 struct LibraryIndex {
     let books: [DiaryBook]
@@ -9,10 +60,11 @@ struct LibraryIndex {
     let leadingBlanks: Int
 
     init(books: [DiaryBook], month: Date? = nil, day: Date? = nil, query: String = "",
-         friend: Int = 0, calendar: Calendar = Calendar(identifier: .gregorian)) {
+         friend: Int = 0, group: CompanionGroup? = nil, calendar: Calendar = Calendar(identifier: .gregorian)) {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matching = books.filter { book in
             guard friend == 0 || book.people.contains(friend) else { return false }
+            if let group, !group.matches(book) { return false }
             if let month, !calendar.isDate(book.calendarDate(in: calendar), equalTo: month, toGranularity: .month) { return false }
             return text.isEmpty || book.title.localizedCaseInsensitiveContains(text)
                 || book.scenes.values.contains { scene in
@@ -41,6 +93,20 @@ struct LibraryIndex {
 }
 
 extension DiaryBook {
+    var creditedPeople: Set<Int> {
+        var ids = Set(photos.map(\.person))
+        for scene in scenes.values { ids.formUnion(scene.notes.map(\.person)) }
+        return ids
+    }
+
+    @discardableResult
+    mutating func changeCompanions(_ people: [Int]) -> Bool {
+        let members = [0] + CompanionGroup(people).people
+        guard !isSample, creditedPeople.isSubset(of: members) else { return false }
+        self.people = members
+        return true
+    }
+
     var libraryCover: String? {
         (photos.first { $0.isPick } ?? photos.first)?.source
     }

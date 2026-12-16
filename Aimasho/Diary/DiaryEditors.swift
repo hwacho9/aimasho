@@ -67,7 +67,16 @@ struct NoteSheet: View {
         }.diarySheet()
     }
 
-    private var authors: some View {
+    @ViewBuilder private var authors: some View {
+        if people.count > 4 {
+            ScrollView(.horizontal) { authorButtons.padding(1) }
+                .scrollIndicators(.hidden)
+        } else {
+            authorButtons
+        }
+    }
+
+    private var authorButtons: some View {
         HStack {
             ForEach(people, id: \.self) { id in
                 Button { author = id } label: {
@@ -75,7 +84,8 @@ struct NoteSheet: View {
                         AvatarView(person: id, size: 32)
                         Text(lang.name(id)).font(.caption.bold()).lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity).padding(9)
+                    .frame(minWidth: people.count > 4 ? 60 : 0, maxWidth: people.count > 4 ? 106 : .infinity)
+                    .padding(9)
                     .background(author == id ? Theme.linen : .white, in: RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(author == id ? Theme.teal : .clear))
                 }
@@ -167,9 +177,10 @@ struct DetailSheet: View {
 }
 
 struct SettingsSheet: View {
-    @AppStorage("diary.person.1", store: .diaryPreferences) private var first = ""
-    @AppStorage("diary.person.2", store: .diaryPreferences) private var second = ""
-    @AppStorage("diary.person.3", store: .diaryPreferences) private var third = ""
+    @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
+    @State private var editingFriend: Int?
+    @State private var showingNameEditor = false
+    @State private var draftName = ""
     let lang: Language
     let toggle: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -182,11 +193,26 @@ struct SettingsSheet: View {
                         .accessibilityIdentifier("settings.language")
                 }
                 Section {
-                    nameField(1, $first, "유이", "ゆい")
-                    nameField(2, $second, "린", "りん")
-                    nameField(3, $third, "하나", "はな")
+                    ForEach(CompanionDirectory.ids, id: \.self) { id in
+                        Button { editName(id) } label: {
+                            HStack {
+                                AvatarView(person: id)
+                                Text(lang.name(id))
+                                Spacer()
+                                Image(systemName: "pencil").foregroundStyle(Theme.teal)
+                            }
+                            .contentShape(Rectangle()).frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings.friend.\(id)")
+                    }
+                    .id(contactsRevision)
+                    Button { editName(nil) } label: {
+                        Label(lang("친구 이름 추가", "友だちの名前を追加"), systemImage: "person.badge.plus")
+                    }
+                    .accessibilityIdentifier("settings.addFriend")
                 } header: { Text(lang("친구 별명", "友だちの名前")) }
-                footer: { Text(lang("일기에 표시할 이름을 이 기기에서만 바꿔요.", "この端末の日記に表示する名前を変更します。")) }
+                footer: { Text(lang("이 기기에만 저장해요. 이름을 바꾸면 이전 일기에도 반영돼요.", "この端末だけに保存します。名前の変更は過去の日記にも反映されます。")) }
                 Section(lang("일기 쓰는 방법", "日記の使い方")) {
                     #if os(iOS)
                     Text(lang("지금 찍기를 누르면 오늘 일기에 바로 붙어요. 오늘 일기가 여러 권이라면 열어 둔 일기에, 다른 날을 보고 있다면 가장 최근에 만든 오늘 일기에 저장해요.",
@@ -205,17 +231,48 @@ struct SettingsSheet: View {
             .formStyle(.grouped)
             .navigationTitle(lang("일기 설정", "日記の設定"))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(lang("완료", "完了")) { dismiss() } } }
+            .navigationDestination(isPresented: $showingNameEditor) { nameEditor }
         }.diarySheet()
     }
 
-    private func nameField(_ id: Int, _ text: Binding<String>, _ ko: String, _ ja: String) -> some View {
-        HStack {
-            AvatarView(person: id, size: 30)
-            TextField(lang(ko, ja), text: text)
-                .onChange(of: text.wrappedValue) { _, name in
-                    let trimmed = String(name.prefix(12))
-                    if trimmed != name { text.wrappedValue = trimmed }
+    private var nameEditor: some View {
+        Form {
+            Section {
+                HStack {
+                    if let editingFriend { AvatarView(person: editingFriend) }
+                    TextField(lang("친구 별명", "友だちの名前"), text: $draftName)
+                        .accessibilityIdentifier("settings.friendName")
                 }
+            } footer: {
+                Text(duplicate ? lang("이미 등록된 이름이에요.", "すでに登録された名前です。")
+                     : lang("12자 이내로 입력해 주세요.", "12文字以内で入力してください。"))
+            }
         }
+        .formStyle(.grouped)
+        .navigationTitle(editingFriend == nil ? lang("친구 이름 추가", "友だちの名前を追加") : lang("이름 변경", "名前を変更"))
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(lang("저장", "保存")) {
+                    if let editingFriend {
+                        showingNameEditor = !CompanionDirectory.rename(editingFriend, to: draftName, lang: lang)
+                    } else if CompanionDirectory.add(draftName, lang: lang) != nil {
+                        showingNameEditor = false
+                    }
+                }
+                .disabled(CompanionDirectory.normalized(draftName).isEmpty || duplicate || draftName.count > CompanionDirectory.nameLimit)
+                .accessibilityIdentifier("settings.saveFriend")
+            }
+        }
+    }
+
+    private var duplicate: Bool {
+        guard let id = CompanionDirectory.matching(draftName, lang: lang) else { return false }
+        return id != editingFriend
+    }
+
+    private func editName(_ id: Int?) {
+        editingFriend = id
+        draftName = id.map(lang.name) ?? ""
+        showingNameEditor = true
     }
 }
