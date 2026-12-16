@@ -5,6 +5,7 @@ import SwiftUI
 
 struct QuickCameraView: View {
     let lang: Language
+    var sharedTitle: String? = nil
     let onShot: (PreparedPhoto, Date) -> Void
     let onLibrary: () -> Void
     let onClose: () -> Void
@@ -20,6 +21,12 @@ struct QuickCameraView: View {
             let layout = landscape ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 18))
             VStack(spacing: 10) {
                 bar
+                if let sharedTitle {
+                    Label(lang("함께 쓰는 일기 · ", "みんなの日記 · ") + sharedTitle, systemImage: "person.2.fill")
+                        .font(.subheadline.bold()).lineLimit(1)
+                        .padding(.horizontal, 12).padding(.vertical, 6).background(Theme.teal, in: Capsule())
+                        .accessibilityIdentifier("camera.shared")
+                }
                 if camera.state == .ready || camera.state == .loading {
                     layout {
                         viewfinder(landscape: landscape)

@@ -15,7 +15,7 @@ struct AimashoApp: App {
 }
 
 private enum Panel: String, Identifiable {
-    case library, newBook, companions, add, today, note, photo, export, recap, stationery, settings
+    case sharing, members, library, newBook, companions, add, today, note, photo, export, recap, stationery, settings
     var id: String { rawValue }
 }
 
@@ -47,6 +47,11 @@ struct DiaryRoot: View {
     @StateObject private var store: DiaryStore
     @AppStorage("diary.language", store: .diaryPreferences) private var language = Language.system.rawValue
     @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var sharePeople: [Int] = []
+    @State private var incomingInvite: String?
+    @State private var queuedInvite: String?
+    @State private var cameraSharedID: UUID?
     @State private var group: CompanionGroup?
     @State private var selectedHour: Int?
     @State private var pair = 0
@@ -70,7 +75,9 @@ struct DiaryRoot: View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-uiTestDiary") {
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            _store = StateObject(wrappedValue: DiaryStore(disk: DiaryDisk(url: tmp.appendingPathComponent("test.json"))))
+            let emulator = ProcessInfo.processInfo.environment["AIMASHO_EMULATOR_HOST"] == "127.0.0.1"
+            let disk = DiaryDisk(url: tmp.appendingPathComponent("test.json"))
+            _store = StateObject(wrappedValue: DiaryStore(disk: disk, service: emulator ? FirebaseDiaryService.forTestingEmulator() : nil))
             return
         }
         #endif
@@ -108,10 +115,16 @@ struct DiaryRoot: View {
                     library: { selected in
                         group = selected
                         panel = .library
-                    }, settings: { panel = .settings })
+                    }, settings: { panel = .settings }, sharing: {
+                        sharePeople = []
+                        incomingInvite = nil
+                        panel = .sharing
+                    })
                     .navigationDestination(isPresented: $showingDiary) {
                         if let current {
-                            BookView(lang: lang, book: current, hour: hour, pair: page, editing: editing, action: handle)
+                            BookView(lang: lang, book: current, hour: hour, pair: page, editing: editing,
+                                     syncIssue: store.sharingAvailable ? store.syncIssues[current.id] : .notConfigured,
+                                     action: handle)
                                 .id([current.id.uuidString, String(contactsRevision)] + current.people.map(lang.name))
                                 .navigationBarBackButtonHidden()
                         }
@@ -120,6 +133,17 @@ struct DiaryRoot: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onOpenURL { url in
+            guard let token = DiaryLink.token(from: url.absoluteString) else { return }
+            queuedInvite = DiaryLink.url(token: token).absoluteString
+            presentQueuedInvite()
+        }
+        .onChange(of: scenePhase, initial: true) { _, _ in observeSharing() }
+        .onChange(of: sharedFocus) { _, _ in observeSharing() }
+        .onDisappear { store.syncDriver.observe(store, foreground: false, focus: nil) }
+        .onChange(of: current?.photos.map(\.id)) { _, ids in
+            if panel == .photo, let focused, ids?.contains(focused) != true { transition() }
+        }
         .disabled(writingShot)
         .overlay { if writingShot && !camera { ProgressView() } }
         .overlay(alignment: .bottom) {
@@ -141,7 +165,7 @@ struct DiaryRoot: View {
             } else if let nextPanel {
                 self.nextPanel = nil
                 panel = nextPanel
-            }
+            } else { presentQueuedInvite() }
         }) { item in
             sheet(for: item)
                 .modifier(SaveWarning(lang: lang, store: store, active: true))
@@ -154,10 +178,10 @@ struct DiaryRoot: View {
             waitingForCameraDismissal = false
             if nextPanel == .today {
                 nextPanel = nil
-                beginTodayImport()
-            }
+                if cameraSharedID != nil { panel = .add } else { beginTodayImport() }
+            } else { presentQueuedInvite() }
         }) {
-            QuickCameraView(lang: lang, onShot: { photo, time in
+            QuickCameraView(lang: lang, sharedTitle: cameraSharedID.flatMap { store.book($0)?.title }, onShot: { photo, time in
                 pendingShot = (photo, time)
                 saveShot()
             }, onLibrary: {
@@ -183,6 +207,24 @@ struct DiaryRoot: View {
         .preferredColorScheme(.light)
     }
 
+    private var sharedFocus: UUID? {
+        guard showingDiary, current?.sharing != nil else { return nil }
+        return current?.id
+    }
+
+    private func observeSharing() {
+        store.syncDriver.observe(store, foreground: scenePhase == .active, focus: sharedFocus)
+    }
+
+    // Keep a pending link until an active editor or camera finishes, without losing its draft.
+    private func presentQueuedInvite() {
+        guard let queuedInvite, panel == nil, !camera, pendingShot == nil, !writingShot else { return }
+        incomingInvite = queuedInvite
+        self.queuedInvite = nil
+        sharePeople = []
+        panel = .sharing
+    }
+
     private func transition(to destination: Panel? = nil) {
         nextPanel = destination
         panel = nil
@@ -205,12 +247,15 @@ struct DiaryRoot: View {
         }
     }
 
-    private func startCapture() {
+    private func startCapture() { launchCamera(sharedID: nil) }
+
+    private func launchCamera(sharedID: UUID?) {
+        cameraSharedID = sharedID
         #if os(iOS)
         waitingForCameraDismissal = true
         camera = true
         #else
-        beginTodayImport()
+        if sharedID != nil { panel = .add } else { beginTodayImport() }
         #endif
     }
 
@@ -223,13 +268,14 @@ struct DiaryRoot: View {
         guard let shot = pendingShot, !writingShot else { return }
         writingShot = true
         Task {
-            if let destination = await store.capture(shot.photo, at: shot.time, lang: lang) {
+            if let destination = await store.capture(shot.photo, at: shot.time, lang: lang, sharedID: cameraSharedID) {
                 selectedHour = destination.hour
                 pair = destination.pair
                 editing = false
                 showingDiary = true
                 pendingShot = nil
-                feedback = lang("오늘 일기에 한 장 붙였어요", "今日の日記に一枚貼りました")
+                feedback = cameraSharedID == nil ? lang("오늘 일기에 한 장 붙였어요", "今日の日記に一枚貼りました")
+                    : lang("함께 쓰는 일기에 붙였어요", "みんなの日記に貼りました")
             }
             writingShot = false
             camera = false
@@ -262,6 +308,13 @@ struct DiaryRoot: View {
 
     @ViewBuilder private func sheet(for item: Panel) -> some View {
         switch item {
+        case .sharing, .members:
+            SharingView(lang: lang, store: store, bookID: item == .members ? current?.id : nil,
+                        incoming: item == .members ? nil : incomingInvite, initialPeople: sharePeople,
+                        open: { id in
+                            if showingDiary && current?.id == id && item == .members { transition() }
+                            else { open(id) }
+                        })
         case .newBook, .companions:
             NavigationStack {
                 LibraryEditor(lang: lang, book: item == .companions ? current : nil, day: newBookDay,
@@ -289,7 +342,11 @@ struct DiaryRoot: View {
                         }, capture: {
                             cameraAfterDismiss = true
                             transition()
-                        }, edit: editBook)
+                        }, edit: editBook, shareWithGroup: { group in
+                            sharePeople = group.people
+                            incomingInvite = nil
+                            transition(to: .sharing)
+                        })
                 .diarySheet()
         case .today:
             let destination = store.archive.bookForCapture(at: importingDay)
@@ -314,15 +371,17 @@ struct DiaryRoot: View {
             }
         case .add:
             let fallback = book.startMinute / 60 == hour ? book.startMinute : hour * 60
-            PhotoInputView(lang: lang, people: book.people,
+            PhotoInputView(lang: lang, people: book.sharing == nil ? book.people : [0],
                            defaultMinute: book.pictures(at: hour).first?.minute ?? fallback,
-                           destination: book.title) { drafts in importPhotos(drafts) }
+                           destination: book.title,
+                           remainingSharedSlots: book.sharing == nil ? nil : max(0, 200 - book.photos.count)) { drafts in importPhotos(drafts) }
         case .recap:
             RecapView(lang: lang, book: book, onPick: { id in store.update { $0.pick(id) } })
         case .export:
             PageExportView(lang: lang, book: book, hour: hour, photos: Array(book.pictures(at: hour).dropFirst(page * 2).prefix(2)))
         case .note:
-            NoteSheet(lang: lang, people: book.people, notes: book.scene(at: hour).notes, save: { note in
+            NoteSheet(lang: lang, people: book.sharing == nil ? book.people : [0],
+                      notes: book.scene(at: hour).notes, shared: book.sharing != nil, save: { note in
                 if editScene({ scene in
                     if let index = scene.notes.firstIndex(where: { $0.id == note.id }) {
                         scene.notes[index] = note
@@ -333,7 +392,7 @@ struct DiaryRoot: View {
             }, remove: { id in editScene { $0.notes.removeAll { $0.id == id } } })
         case .photo:
             if let photo = book.photos.first(where: { $0.id == focused }) {
-                DetailSheet(lang: lang, photo: photo, pick: {
+                DetailSheet(lang: lang, photo: photo, shared: book.sharing != nil, pick: {
                     if toggleStar(photo.id) { transition() }
                 }, retime: { minute in
                     guard store.update({ $0.retime(photo.id, minute: minute) }),
@@ -373,8 +432,13 @@ struct DiaryRoot: View {
         case .library:
             if let current, group?.matches(current) != true { group = nil }
             panel = .library
-        case .companions: panel = .companions
-        case .capture: startCapture()
+        case .companions:
+            sharePeople = []
+            panel = current?.sharing == nil ? .companions : .members
+        case .capture:
+            if let current, current.sharing != nil, current.photos.count >= 200 {
+                feedback = lang("한 일기에 사진을 200장까지 넣을 수 있어요.", "一冊に写真を200枚まで追加できます。")
+            } else { launchCamera(sharedID: sharedFocus) }
         case .stationery: panel = .stationery
         case .recap: panel = .recap
         case .settings: panel = .settings
@@ -394,6 +458,10 @@ struct DiaryRoot: View {
             }
         case .stickers: editing.toggle()
         case .stick(let kind):
+            if let current, current.sharing != nil, current.scene(at: hour).stickers.count >= 32 {
+                feedback = lang("한 시간에 스티커를 32개까지 붙일 수 있어요.", "1時間にシールを32枚まで貼れます。")
+                return
+            }
             editScene { scene in
                 let points = [(0.46, 0.82), (0.69, 0.23), (0.2, 0.58), (0.81, 0.7), (0.23, 0.2), (0.52, 0.52)]
                 let point = points[scene.stickers.count % points.count]

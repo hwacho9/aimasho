@@ -102,7 +102,7 @@ extension DiaryBook {
     @discardableResult
     mutating func changeCompanions(_ people: [Int]) -> Bool {
         let members = [0] + CompanionGroup(people).people
-        guard !isSample, creditedPeople.isSubset(of: members) else { return false }
+        guard !isSample, sharing == nil, creditedPeople.isSubset(of: members) else { return false }
         self.people = members
         return true
     }

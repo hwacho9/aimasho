@@ -9,6 +9,7 @@ struct DiaryHome: View {
     let importToday: () -> Void
     let library: (CompanionGroup?) -> Void
     let settings: () -> Void
+    let sharing: () -> Void
 
     @Environment(\.scenePhase) private var phase
     @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
@@ -91,6 +92,14 @@ struct DiaryHome: View {
         HStack(spacing: 8) {
             Brand()
             Spacer(minLength: 2)
+            Button(action: sharing) {
+                Image(systemName: "person.2.badge.plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Theme.teal)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(lang("함께 쓰는 일기 만들기 또는 참여", "みんなの日記を作成・参加"))
+            .accessibilityIdentifier("home.sharing")
             Button { newBook(.now) } label: {
                 Label(lang("새 일기", "新しい日記"), systemImage: "square.and.pencil")
                     .font(.system(.subheadline, design: .rounded).weight(.bold))
@@ -184,7 +193,15 @@ struct DiaryHome: View {
                 .accessibilityIdentifier("home.library")
             }
             if books.isEmpty {
-                Button { newBook(.now) } label: {
+                Button(action: sharing) {
+                Image(systemName: "person.2.badge.plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Theme.teal)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(lang("함께 쓰는 일기 만들기 또는 참여", "みんなの日記を作成・参加"))
+            .accessibilityIdentifier("home.sharing")
+            Button { newBook(.now) } label: {
                     HStack(spacing: 14) {
                         StickerImage(kind: "flower").frame(width: 52, height: 52).rotationEffect(.degrees(-12))
                         Text(lang("첫 번째 일기 만들기", "最初の日記を作る")).font(.headline)
@@ -412,6 +429,14 @@ private struct HomePrint: View {
                 }
             }
             .frame(height: height)
+            .overlay(alignment: .topLeading) {
+                if book.sharing != nil {
+                    Label(lang("공유", "共有"), systemImage: "person.2.fill")
+                        .font(.caption2.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(Theme.teal, in: Capsule()).padding(6)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if let sticker = book.scenes.keys.sorted().lazy.compactMap({ book.scenes[$0]?.stickers.first }).first {
                     StickerImage(kind: sticker.kind).frame(width: 39, height: 39)

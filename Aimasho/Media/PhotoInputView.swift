@@ -29,6 +29,7 @@ struct PhotoInputView: View {
     let people: [Int]
     let defaultMinute: Int
     let destination: String
+    var remainingSharedSlots: Int? = nil
     let onAdd: ([PhotoDraft]) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -57,6 +58,12 @@ struct PhotoInputView: View {
                     Text(lang("선택한 사진은 이 일기에 촬영 시각 순으로 붙어요. 시간을 눌러 바꿀 수 있어요.",
                               "選んだ写真はこの日記に撮影時刻順で並びます。時刻はタップして変更できます。"))
                         .font(.subheadline).foregroundStyle(Theme.muted)
+                    if let remainingSharedSlots {
+                        Label(lang("참여자 모두에게 보여요 · \(remainingSharedSlots)장 더 추가 가능",
+                                   "参加者全員に表示されます · あと\(remainingSharedSlots)枚"),
+                              systemImage: "person.2.fill")
+                            .font(.subheadline.bold()).foregroundStyle(Theme.teal)
+                    }
                     if people.count > 1 { authors }
                     picker
                     if let problem {
@@ -65,7 +72,7 @@ struct PhotoInputView: View {
                             .foregroundStyle(Theme.coral)
                     }
                     if !selected.isEmpty { selection }
-                    samples
+                    if remainingSharedSlots == nil { samples }
                 }
                 .padding(20)
                 .frame(maxWidth: 560, alignment: .leading)
@@ -258,7 +265,7 @@ struct PhotoInputView: View {
     }
 
     private var submit: some View {
-        let ready = author != nil && !selected.isEmpty && !reading && !saving
+        let ready = author != nil && !selected.isEmpty && !reading && !saving && selected.count <= (remainingSharedSlots ?? Int.max)
         return Button {
             saving = true
         } label: {

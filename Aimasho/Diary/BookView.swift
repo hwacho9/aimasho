@@ -21,6 +21,7 @@ struct BookView: View {
     let hour: Int
     let pair: Int
     let editing: Bool
+    var syncIssue: DiaryServiceError? = nil
     let action: (DiaryAction) -> Void
 
     private var position: Int { book.hours.firstIndex(of: hour) ?? 0 }
@@ -31,6 +32,27 @@ struct BookView: View {
             let width = wide ? min(510, proxy.size.width * 0.46 - 12) : min(494, max(240, proxy.size.width - 44))
             VStack(spacing: 0) {
                 bar(wide: wide, compact: proxy.size.width < 380)
+                if let shared = book.sharing {
+                    Button { action(.companions) } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: syncIssue != nil ? "icloud.slash" : "person.2.fill")
+                            if let syncIssue {
+                                Text(syncIssue.diaryMessage(lang))
+                            } else if book.hasPendingEdits {
+                                Text(lang("이 기기에 저장됨 · 공유 대기 중", "端末に保存済み · 共有待ち"))
+                            } else {
+                                Text(lang("함께 쓰는 일기 · \(book.people.count)명", "みんなの日記 · \(book.people.count)人"))
+                            }
+                            Spacer()
+                            Text(shared.isOwner ? lang("친구 초대", "友だちを招待") : lang("참여자", "メンバー")).fixedSize()
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.caption.bold()).foregroundStyle(Theme.teal).padding(.horizontal, 20)
+                        .frame(maxWidth: 680, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .frame(maxWidth: .infinity).background(Theme.linen)
+                    .accessibilityIdentifier("diary.shared")
+                }
                 ScrollView {
                     VStack(spacing: wide ? 20 : 16) {
                         if !wide { bookTitle(wide: false).frame(width: width + 4) }
@@ -73,7 +95,8 @@ struct BookView: View {
                         .font(.system(size: 17, weight: .medium))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel(lang("함께한 친구 수정", "一緒にいた友だちを編集"))
+                .accessibilityLabel(book.sharing != nil ? lang("함께 쓰는 친구", "参加者")
+                                    : lang("함께한 친구 수정", "一緒にいた友だちを編集"))
                 .accessibilityValue(book.people.filter { $0 > 0 }.map(lang.name).joined(separator: ", "))
                 .accessibilityIdentifier("diary.companions")
             }
@@ -84,7 +107,8 @@ struct BookView: View {
                     .foregroundStyle(.white).background(Theme.coral, in: Capsule())
                     .frame(minHeight: 44)
             }
-            .accessibilityHint(lang("오늘 일기에 바로 추가", "今日の日記に追加"))
+            .accessibilityHint(book.sharing == nil ? lang("오늘 일기에 바로 추가", "今日の日記に追加")
+                               : lang("이 일기의 참여자 모두에게 공유", "この日記の参加者全員に共有"))
             .accessibilityIdentifier("diary.capture")
             Button { action(.settings) } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 21))

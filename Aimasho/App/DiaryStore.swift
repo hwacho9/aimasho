@@ -5,8 +5,13 @@ import SwiftUI
     @Published var savingFailed = false
     @Published private(set) var unreadable = false
     private let disk: DiaryDisk
+    let service: (any DiaryService)?
+    let syncDriver = DiarySyncDriver()
+    @Published var syncIssues: [UUID: DiaryServiceError] = [:]
 
-    init(disk: DiaryDisk = DiaryDisk(url: URL.applicationSupportDirectory.appendingPathComponent("Aimasho/diaries.json"))) {
+    init(disk: DiaryDisk = DiaryDisk(url: URL.applicationSupportDirectory.appendingPathComponent("Aimasho/diaries.json")),
+         service: (any DiaryService)? = FirebaseDiaryService.configured()) {
+        self.service = service
         self.disk = disk
         do {
             archive = try disk.load() ?? DiaryArchive(books: DiaryBook.samples)
@@ -35,7 +40,12 @@ import SwiftUI
             try disk.save(updated)
             let previous = Set(archive.books.flatMap { $0.photos.map(\.source) })
             let retained = Set(updated.books.flatMap { $0.photos.map(\.source) })
+            let changed = updated.books.contains { book in
+                book.sharing != nil && book.hasPendingEdits &&
+                    archive.books.first(where: { $0.id == book.id }) != book
+            }
             archive = updated
+            if changed { syncDriver.wake(self) }
             previous.subtracting(retained).forEach(PhotoFiles.remove)
             return true
         } catch {
@@ -52,8 +62,10 @@ import SwiftUI
     /// New files belong to this transaction until the archive has been committed.
     func receive(_ drafts: [PhotoDraft], on day: Date? = nil, lang: Language = .system) -> (hour: Int, pair: Int)? {
         let incoming = drafts.map { DiaryPhoto(source: $0.source, minute: $0.minute, person: $0.person) }
-        let people = day.map { archive.bookForCapture(at: $0)?.people ?? [0] } ?? archive.current?.people
+        let target = day == nil ? archive.current : day.flatMap { archive.bookForCapture(at: $0) }
+        let people = target?.sharing == nil ? (target?.people ?? (day == nil ? nil : [0])) : [0]
         guard let first = incoming.first, let people,
+              target?.sharing == nil || (target?.photos.count ?? 0) + incoming.count <= 200,
               incoming.allSatisfy({ people.contains($0.person) && (0..<1440).contains($0.minute) }),
               commit({ library in
                   if let day { library.ensureDay(at: day, lang: lang) }
@@ -67,11 +79,19 @@ import SwiftUI
         return archive.current?.spread(for: first.id)
     }
 
-    func capture(_ photo: PreparedPhoto, at time: Date, lang: Language) async -> (hour: Int, pair: Int)? {
+    func capture(_ photo: PreparedPhoto, at time: Date, lang: Language, sharedID: UUID? = nil) async -> (hour: Int, pair: Int)? {
         let clock = Calendar.current.dateComponents([.hour, .minute], from: time)
         let minute = (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
         do {
             let source = try await Task.detached(priority: .userInitiated) { try PhotoFiles.write(photo) }.value
+            if let sharedID {
+                guard archive.current?.id == sharedID, archive.current?.sharing != nil else {
+                    PhotoFiles.remove(source)
+                    savingFailed = true
+                    return nil
+                }
+                return receive([PhotoDraft(source: source, minute: minute, person: 0)])
+            }
             let person = archive.bookForCapture(at: time)?.people.first ?? 0
             return receive([PhotoDraft(source: source, minute: minute, person: person)], on: time, lang: lang)
         } catch {

@@ -5,6 +5,7 @@ struct NoteSheet: View {
     let lang: Language
     let people: [Int]
     let notes: [DiaryNote]
+    var shared = false
     let save: (DiaryNote) -> Void
     let remove: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -35,7 +36,7 @@ struct NoteSheet: View {
                     } label: {
                         Text(editingID == nil ? lang("한마디 붙이기", "書き込む") : lang("수정 저장", "変更を保存"))
                             .frame(maxWidth: .infinity)
-                    }.buttonStyle(ActionPill()).disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.buttonStyle(ActionPill()).disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (shared && editingID == nil && notes.count >= 32))
                         .accessibilityIdentifier("note.submit")
                     ForEach(notes.reversed()) { note in
                         Divider()
@@ -43,20 +44,22 @@ struct NoteSheet: View {
                             AvatarView(person: note.person, size: 25)
                             Text(lang.name(note.person)).bold()
                             Text(note.body).frame(maxWidth: .infinity, alignment: .leading)
-                            Button {
-                                editingID = note.id
-                                author = note.person
-                                words = note.body
-                                writing = true
-                            } label: {
-                                Image(systemName: "pencil").frame(width: 35, height: 35)
-                            }.buttonStyle(.plain).accessibilityLabel(lang("한마디 수정", "ひと言を編集"))
-                            Button(role: .destructive) {
-                                if editingID == note.id { editingID = nil; words = "" }
-                                remove(note.id)
-                            } label: {
-                                Image(systemName: "trash").frame(width: 35, height: 35)
-                            }.buttonStyle(.plain).accessibilityLabel(lang("한마디 삭제", "ひと言を削除"))
+                            if !shared || note.person == 0 {
+                                Button {
+                                    editingID = note.id
+                                    author = note.person
+                                    words = note.body
+                                    writing = true
+                                } label: {
+                                    Image(systemName: "pencil").frame(width: 35, height: 35)
+                                }.buttonStyle(.plain).accessibilityLabel(lang("한마디 수정", "ひと言を編集"))
+                                Button(role: .destructive) {
+                                    if editingID == note.id { editingID = nil; words = "" }
+                                    remove(note.id)
+                                } label: {
+                                    Image(systemName: "trash").frame(width: 35, height: 35)
+                                }.buttonStyle(.plain).accessibilityLabel(lang("한마디 삭제", "ひと言を削除"))
+                            }
                         }.font(.subheadline)
                     }
                 }.padding(20)
@@ -107,6 +110,8 @@ private struct DiaryJPEG: Transferable {
 struct DetailSheet: View {
     let lang: Language
     let photo: DiaryPhoto
+    var shared = false
+    private var editable: Bool { !shared || photo.person == 0 }
     let pick: () -> Void
     let retime: (Int) -> Void
     let remove: () -> Void
@@ -131,9 +136,11 @@ struct DetailSheet: View {
                 HStack {
                     AvatarView(person: photo.person, size: 29)
                     Text(lang.name(photo.person)).bold()
-                    DatePicker(lang("촬영 시각", "撮影時刻"), selection: clock, displayedComponents: .hourAndMinute)
-                        .labelsHidden().environment(\.timeZone, .gmt)
-                        .accessibilityIdentifier("photo.clock")
+                    if editable {
+                        DatePicker(lang("촬영 시각", "撮影時刻"), selection: clock, displayedComponents: .hourAndMinute)
+                            .labelsHidden().environment(\.timeZone, .gmt)
+                            .accessibilityIdentifier("photo.clock")
+                    } else { Text(photo.time).monospacedDigit() }
                     Spacer()
                     if photo.source.hasSuffix(".jpg"), let preview = PhotoFiles.preview(photo.source) {
                         ShareLink(item: DiaryJPEG(source: photo.source),
@@ -143,9 +150,11 @@ struct DetailSheet: View {
                         .accessibilityLabel(lang("사진 한 장 내보내기", "写真を一枚書き出す"))
                         .accessibilityIdentifier("photo.share")
                     }
-                    Button(role: .destructive) { removing = true } label: {
-                        Image(systemName: "trash").frame(width: 40, height: 40)
-                    }.accessibilityLabel(lang("사진 삭제", "写真を削除"))
+                    if editable {
+                        Button(role: .destructive) { removing = true } label: {
+                            Image(systemName: "trash").frame(width: 40, height: 40)
+                        }.accessibilityLabel(lang("사진 삭제", "写真を削除"))
+                    }
                 }
                 Spacer()
                 if let proposedMinute, proposedMinute != photo.minute {
@@ -169,7 +178,8 @@ struct DetailSheet: View {
                 Button(lang("삭제", "削除"), role: .destructive, action: remove)
                 Button(lang("취소", "キャンセル"), role: .cancel) { }
             } message: {
-                Text(lang("앱에서 찍은 사진은 다른 곳에 저장하지 않았다면 복구할 수 없어요.",
+                Text(shared ? lang("모든 참여자의 일기에서 이 사진이 사라져요.", "参加者全員の日記からこの写真が消えます。")
+                     : lang("앱에서 찍은 사진은 다른 곳에 저장하지 않았다면 복구할 수 없어요.",
                           "アプリで撮った写真は、他に保存していない場合は復元できません。"))
             }
         }.diarySheet()

@@ -4,7 +4,9 @@
 
 일기에 친구를 지정하면 홈에 **친구별 사진첩**이 나타납니다. 한 명을 누르면 그 친구와 함께한 모든 일기를, 모임을 누르면 같은 멤버끼리 만난 날을 모아 봅니다. 자주 보는 사진첩을 고정하거나 같은 멤버로 다음 일기를 시작할 수 있습니다.
 
-[핵심 사용자와 전체 화면 흐름](./docs/diary-product.md) · [사용법과 개발 가이드](./docs/apple-native.md)
+홈 상단의 사람 두 명과 + 아이콘을 누르면 **함께 쓰는 일기**를 만들거나 참여할 수 있습니다. 공동 일기를 연 뒤 찍은 사진은 친구와 같은 시간대에 모입니다. 12시 10분과 12시 45분은 12시 페이지에 함께 보이고 13시부터 새 시간대로 넘어갑니다.
+
+[친구 초대와 공동 일기 설정](./docs/shared-diaries.md) · [핵심 사용자와 전체 화면 흐름](./docs/diary-product.md) · [사용법과 개발 가이드](./docs/apple-native.md)
 
 ## SwiftUI 앱 실행
 
@@ -19,7 +21,7 @@ Mac에서는 저장소 루트에서 `swift run Aimasho`로 실행하거나 `swif
 
 ## Firebase 백엔드
 
-기존 [Cloud Functions](./functions/src/index.ts), [Firebase 설정](./firebase.json), [Firestore 규칙 및 인덱스](./firebase/)를 보존했습니다. 사진 다이어리는 기기에서 작동하며 이 서버에 일기나 사진을 보내지 않습니다. 백엔드 명세는 별도로 관리합니다.
+기존 [Cloud Functions](./functions/src/index.ts), [Firebase 설정](./firebase.json), [Firestore 규칙 및 인덱스](./firebase/)를 보존했습니다. 개인 일기는 기기에 보관합니다. 사용자가 생성하거나 참여한 공동 일기만 `sharedDiary` 함수로 동기화합니다. 운영 Firebase 설정을 제공하기 전에는 로컬 에뮬레이터로 검증할 수 있습니다.
 
 Node.js 22에서 저장소 루트와 Functions의 의존성을 각각 설치하고 검사합니다.
 

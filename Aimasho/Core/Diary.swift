@@ -57,6 +57,8 @@ struct DiaryBook: Equatable, Identifiable, Codable {
     var plan: ArchivedPlan?
     var paperID: String?
     var dayZone: String?
+    var sharing: SharedBinding?
+    var pendingPhotoRemovals: Set<UUID>?
 
     // An outing keeps its local calendar day even after the device changes time zone.
     func calendarDate(in calendar: Calendar = .current) -> Date {
@@ -90,7 +92,7 @@ struct DiaryBook: Equatable, Identifiable, Codable {
     mutating func add(_ batch: [DiaryPhoto]) {
         var existing = Set(photos.map(\.id))
         for photo in batch where people.contains(photo.person) && (0..<1440).contains(photo.minute) {
-            guard existing.insert(photo.id).inserted else { continue }
+            guard sharing == nil || photo.person == 0, existing.insert(photo.id).inserted else { continue }
             photos.append(photo)
         }
         photos.sort { $0.minute < $1.minute }
@@ -103,6 +105,7 @@ struct DiaryBook: Equatable, Identifiable, Codable {
 
     mutating func retime(_ id: UUID, minute: Int) {
         guard (0..<1440).contains(minute), let i = photos.firstIndex(where: { $0.id == id }) else { return }
+        guard sharing == nil || photos[i].person == 0 else { return }
         photos[i].minute = minute
         photos.sort { $0.minute < $1.minute }
     }
@@ -116,6 +119,11 @@ struct DiaryBook: Equatable, Identifiable, Codable {
 
     @discardableResult mutating func remove(_ id: UUID) -> DiaryPhoto? {
         guard let i = photos.firstIndex(where: { $0.id == id }) else { return nil }
+        if sharing != nil {
+            guard photos[i].person == 0 else { return nil }
+            // A timed-out upload may already be on the server. Keep the deletion until acknowledged.
+            pendingPhotoRemovals = (pendingPhotoRemovals ?? []).union([id])
+        }
         return photos.remove(at: i)
     }
 
@@ -187,10 +195,10 @@ struct DiaryDisk {
 }
 
 extension DiaryArchive {
-    /// Respect an open outing on this day, even when several outings share a date.
+    /// Quick capture never opts the user into sharing, even if a shared book was last open.
     func bookForCapture(at time: Date, calendar: Calendar = .current) -> DiaryBook? {
         func matches(_ book: DiaryBook) -> Bool {
-            !book.isSample && calendar.isDate(book.calendarDate(in: calendar), inSameDayAs: time)
+            !book.isSample && book.sharing == nil && calendar.isDate(book.calendarDate(in: calendar), inSameDayAs: time)
         }
         if let current, matches(current) { return current }
         return books.first(where: matches)
