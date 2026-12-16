@@ -104,7 +104,6 @@ struct LibraryCalendar: View {
             .padding(2).frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel((today ? lang("오늘, ", "今日、") : "")
                             + date.formatted(.dateTime.month().day().weekday().locale(lang.locale)))
         .accessibilityValue(lang("일기 \(books.count)개", "日記\(books.count)件"))
