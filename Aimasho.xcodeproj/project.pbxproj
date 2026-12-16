@@ -47,6 +47,7 @@
 		4BE4B334CE081B1384C7F045 /* PhotoInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2DF30D2211059D89587F470 /* PhotoInputView.swift */; };
 		4EC1B54C8DC7CE93C5E3AC2A /* DiaryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA62B2DCA1549BEABB010340 /* DiaryService.swift */; };
 		501C477C5A675364DD923220 /* pudding.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1D5C385A0C136AF33E562DAB /* pudding.jpg */; };
+		543C63C7F9C0E1B93C21D696 /* InviteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C87237E9471B0EA875710E01 /* InviteTests.swift */; };
 		554A4CC6352AFCF0EFA305F0 /* LibraryCalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 676168792987F116EE60C4CE /* LibraryCalendar.swift */; };
 		5562DC6BBA64D2F897B0665E /* Samples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED1BF2C5F1D486B8BAF8285 /* Samples.swift */; };
 		55C5E0652C434F921C8EF5E2 /* PhotoFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58FF2669F8FA9E6FE4C06A2A /* PhotoFiles.swift */; };
@@ -153,6 +154,7 @@
 		0ED1BF2C5F1D486B8BAF8285 /* Samples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Samples.swift; sourceTree = "<group>"; };
 		18985FD781AA72779521B047 /* DiaryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryStore.swift; sourceTree = "<group>"; };
 		1B806214594A60E39FF0059E /* PaperStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperStyle.swift; sourceTree = "<group>"; };
+		1CD11745A06ECE5023CF6801 /* Diary.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Diary.xcconfig; sourceTree = "<group>"; };
 		1D5C385A0C136AF33E562DAB /* pudding.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = pudding.jpg; sourceTree = "<group>"; };
 		1F6DEE3EE3640884165F96EE /* StationeryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationeryView.swift; sourceTree = "<group>"; };
 		26BC48DD21DE695E06DBEE6C /* AimashoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AimashoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -198,6 +200,7 @@
 		B6C3F0C3D8B2CB5D008C8D87 /* sticker-train.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-train.png"; sourceTree = "<group>"; };
 		BD51978CF5F8EB078608AB38 /* Aimasho.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Aimasho.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C3F520273A45EE64D6BFFE55 /* DiaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryTests.swift; sourceTree = "<group>"; };
+		C87237E9471B0EA875710E01 /* InviteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteTests.swift; sourceTree = "<group>"; };
 		CA0E3291044E8382894F6B83 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		CF16EDC394290065289FBF32 /* shell.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = shell.jpg; sourceTree = "<group>"; };
 		D10529DEB8737587800B9C2B /* sticker-cherry.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-cherry.png"; sourceTree = "<group>"; };
@@ -220,6 +223,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		0DB2176450A330629595B50B /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				1CD11745A06ECE5023CF6801 /* Diary.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		1C6228844DBEAA18750BA040 /* Sharing */ = {
 			isa = PBXGroup;
 			children = (
@@ -239,6 +250,7 @@
 				F9F0C15D1AD0305B428690A5 /* Aimasho */,
 				A6DA20726C2CECC890A36D90 /* AimashoTests */,
 				96D27B445D92E2F418DC7168 /* AimashoUITests */,
+				0DB2176450A330629595B50B /* Config */,
 				4FC44E1FD0E2023291D36C10 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -347,6 +359,7 @@
 			children = (
 				97F05308A84C0D9592A8B696 /* DiaryServiceTests.swift */,
 				C3F520273A45EE64D6BFFE55 /* DiaryTests.swift */,
+				C87237E9471B0EA875710E01 /* InviteTests.swift */,
 				A03226F719AED9CF8D25B2F1 /* LibraryTests.swift */,
 				D2E73E68D8A27878BB140D8D /* PhotoImportTests.swift */,
 				4275D8692ED81D8BC8480135 /* PrintTests.swift */,
@@ -703,6 +716,7 @@
 			files = (
 				763441181E52017BE8B05B4F /* DiaryServiceTests.swift in Sources */,
 				AB73FA870E5E9CA090273F6D /* DiaryTests.swift in Sources */,
+				543C63C7F9C0E1B93C21D696 /* InviteTests.swift in Sources */,
 				ED1C82A7FD196EAB82BF95BE /* LibraryTests.swift in Sources */,
 				90734E7331FF57680D13B29A /* PhotoImportTests.swift in Sources */,
 				2978B1059E894218512EA1C2 /* PrintTests.swift in Sources */,
@@ -870,6 +884,7 @@
 		};
 		698DC79C288EA11E29C9B056 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1CD11745A06ECE5023CF6801 /* Diary.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
@@ -996,6 +1011,7 @@
 		};
 		E0F548E263221B2115B31A58 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1CD11745A06ECE5023CF6801 /* Diary.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";

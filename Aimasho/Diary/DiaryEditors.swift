@@ -6,6 +6,8 @@ struct NoteSheet: View {
     let people: [Int]
     let notes: [DiaryNote]
     var shared = false
+    var initialNote: UUID?
+    var canAdd = true
     let save: (DiaryNote) -> Void
     let remove: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -36,7 +38,7 @@ struct NoteSheet: View {
                     } label: {
                         Text(editingID == nil ? lang("한마디 붙이기", "書き込む") : lang("수정 저장", "変更を保存"))
                             .frame(maxWidth: .infinity)
-                    }.buttonStyle(ActionPill()).disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (shared && editingID == nil && notes.count >= 32))
+                    }.buttonStyle(ActionPill()).disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingID == nil && !canAdd))
                         .accessibilityIdentifier("note.submit")
                     ForEach(notes.reversed()) { note in
                         Divider()
@@ -66,6 +68,14 @@ struct NoteSheet: View {
             }
             .background(Theme.paper)
             .navigationTitle(lang("이때의 한마디", "このときのひと言"))
+            .onAppear {
+                guard let note = notes.first(where: { $0.id == initialNote }),
+                      !shared || note.person == 0 else { return }
+                author = note.person
+                editingID = note.id
+                words = note.body
+                writing = true
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(lang("닫기", "閉じる")) { dismiss() } } }
         }.diarySheet()
     }

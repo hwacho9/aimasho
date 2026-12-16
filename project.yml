@@ -22,6 +22,9 @@ targets:
   Aimasho:
     type: application
     platform: iOS
+    configFiles:
+      Debug: Config/Diary.xcconfig
+      Release: Config/Diary.xcconfig
     info:
       path: Aimasho/Support/iOS-Info.plist
       properties:

@@ -125,7 +125,7 @@ extension DiaryBook {
             }
             let notes = try scene.notes.map { note in
                 guard let person = mapping[note.uid] else { throw DiaryServiceError.invalidResponse }
-                return DiaryNote(id: note.id, person: person, body: note.body)
+                return DiaryNote(id: note.id, person: person, body: note.body, x: note.x, y: note.y, page: note.page)
             }
             book.edit(hour) { $0 = DiaryScene(title: scene.title, notes: notes, stickers: scene.stickers) }
         }
@@ -173,7 +173,7 @@ private extension SharedSnapshot {
 private extension SharedScene {
     /// Members decorate the same page, but only the author can change their own note.
     func applying(_ local: DiaryScene, since base: SharedScene, userID: String) -> SharedScene {
-        let own = local.notes.filter { $0.person == 0 }.map { SharedNote(id: $0.id, uid: userID, body: $0.body) }
+        let own = local.notes.filter { $0.person == 0 }.map { SharedNote(id: $0.id, uid: userID, body: $0.body, x: $0.x, y: $0.y, page: $0.page) }
         return SharedScene(
             hour: hour, title: local.title == base.title ? title : local.title,
             notes: merge(notes, base: base.notes, local: own) { $0.uid == userID },

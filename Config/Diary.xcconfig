@@ -1,0 +1,2 @@
+// Optional per-machine Firebase and signing settings.
+#include? "Local.xcconfig"

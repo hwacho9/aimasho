@@ -83,14 +83,51 @@ final class DiaryFlowTests: XCTestCase {
         name.tap()
         name.typeText("Sung")
         tap("sharing.create", in: app)
-        tap("sharing.invite", in: app)
         XCTAssertTrue(app.buttons["sharing.share"].waitForExistence(timeout: 10))
         snapshot("aimasho-invite", in: app)
         tap("sharing.open", in: app)
         XCTAssertTrue(app.buttons["diary.shared"].waitForExistence(timeout: 8))
         snapshot("aimasho-shared", in: app)
         tap("diary.shared", in: app)
-        XCTAssertTrue(app.buttons["sharing.invite"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["sharing.share"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testPlaceNoteOnFourPhotoPageAndReopen() {
+        let app = launch()
+        tap("home.import", in: app)
+        for _ in 0..<2 {
+            tap("photo.sample.crossing", in: app)
+            tap("photo.sample.window", in: app)
+            tap("photo.add", in: app)
+            XCTAssertTrue(app.buttons["diary.photo.10:18"].firstMatch.waitForExistence(timeout: 6))
+            if app.buttons.matching(identifier: "diary.photo.10:18").count == 1 { tap("diary.add", in: app) }
+        }
+        XCTAssertEqual(app.buttons.matching(identifier: "diary.photo.10:18").count, 2)
+        XCTAssertEqual(app.buttons.matching(identifier: "diary.photo.10:22").count, 2)
+        XCTAssertFalse(app.buttons["diary.page.next"].exists)
+        tap("diary.notes", in: app)
+        let field = app.descendants(matching: .any)["note.body"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Coffee break")
+        tap("note.submit", in: app)
+        let predicate = NSPredicate(format: "identifier BEGINSWITH 'diary.note.' AND identifier != 'diary.note.add'")
+        let note = app.buttons.matching(predicate).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 6))
+        let oldValue = note.value as? String
+        let start = note.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: -35, dy: -144)))
+        let moved = note.value as? String
+        XCTAssertNotEqual(moved, oldValue)
+        snapshot("aimasho-four-photos", in: app)
+        tap("diary.home", in: app)
+        tap("home.recent.0", in: app)
+        XCTAssertTrue(note.waitForExistence(timeout: 6))
+        XCTAssertEqual(note.value as? String, moved)
+        note.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Coffee break")
     }
 
     @MainActor

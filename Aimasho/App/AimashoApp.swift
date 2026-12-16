@@ -67,6 +67,9 @@ struct DiaryRoot: View {
     @State private var pendingShot: (photo: PreparedPhoto, time: Date)?
     @State private var writingShot = false
     @State private var focused: UUID?
+    @State private var focusedNote: UUID?
+    @State private var noteHour = 0
+    @State private var notePage = 0
     @State private var changingTitle = false
     @State private var titleDraft = ""
     @State private var feedback: String?
@@ -92,7 +95,7 @@ struct DiaryRoot: View {
         return hours.first ?? 0
     }
     private var page: Int {
-        min(pair, max(0, ((current?.pictures(at: hour).count ?? 1) - 1) / 2))
+        min(pair, max(0, (current?.pageCount(at: hour) ?? 1) - 1))
     }
     private var canRename: Bool {
         !titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || current?.scene(at: hour).title.isEmpty == false
@@ -208,7 +211,7 @@ struct DiaryRoot: View {
     }
 
     private var sharedFocus: UUID? {
-        guard showingDiary, current?.sharing != nil else { return nil }
+        guard showingDiary || panel == .sharing, current?.sharing != nil else { return nil }
         return current?.id
     }
 
@@ -378,18 +381,33 @@ struct DiaryRoot: View {
         case .recap:
             RecapView(lang: lang, book: book, onPick: { id in store.update { $0.pick(id) } })
         case .export:
-            PageExportView(lang: lang, book: book, hour: hour, photos: Array(book.pictures(at: hour).dropFirst(page * 2).prefix(2)))
+            PageExportView(lang: lang, book: book, hour: hour, page: page)
         case .note:
             NoteSheet(lang: lang, people: book.sharing == nil ? book.people : [0],
-                      notes: book.scene(at: hour).notes, shared: book.sharing != nil, save: { note in
-                if editScene({ scene in
-                    if let index = scene.notes.firstIndex(where: { $0.id == note.id }) {
-                        scene.notes[index] = note
-                    } else {
-                        scene.notes.append(note)
+                      notes: book.pageNotes(at: noteHour, page: notePage), shared: book.sharing != nil,
+                      initialNote: focusedNote, canAdd: book.sharing == nil || book.scene(at: noteHour).notes.count < 32,
+                      save: { note in
+                if store.update({ diary in
+                    diary.edit(noteHour) { scene in
+                        if let i = scene.notes.firstIndex(where: { $0.id == note.id }) {
+                            guard diaryOwnerAllowed(scene.notes[i], in: book) else { return }
+                            scene.notes[i].body = note.body
+                            scene.notes[i].person = note.person
+                            scene.notes[i].japanese = nil
+                        } else {
+                            var placed = note
+                            placed.page = notePage
+                            scene.notes.append(placed)
+                        }
                     }
-                }) { transition() }
-            }, remove: { id in editScene { $0.notes.removeAll { $0.id == id } } })
+                }) { selectedHour = noteHour; pair = notePage; transition() }
+            }, remove: { id in
+                store.update { diary in
+                    diary.edit(noteHour) { scene in
+                        scene.notes.removeAll { $0.id == id && diaryOwnerAllowed($0, in: book) }
+                    }
+                }
+            })
         case .photo:
             if let photo = book.photos.first(where: { $0.id == focused }) {
                 DetailSheet(lang: lang, photo: photo, shared: book.sharing != nil, pick: {
@@ -408,6 +426,17 @@ struct DiaryRoot: View {
             }
         default: EmptyView()
         }
+    }
+
+    private func diaryOwnerAllowed(_ note: DiaryNote, in book: DiaryBook) -> Bool {
+        book.sharing == nil || note.person == 0
+    }
+
+    private func openNotes(_ id: UUID? = nil) {
+        focusedNote = id
+        notePage = page
+        noteHour = hour
+        panel = .note
     }
 
     @discardableResult private func editScene(_ change: (inout DiaryScene) -> Void) -> Bool {
@@ -442,7 +471,16 @@ struct DiaryRoot: View {
         case .stationery: panel = .stationery
         case .recap: panel = .recap
         case .settings: panel = .settings
-        case .note: panel = .note
+        case .note: openNotes()
+        case .editNote(let id): openNotes(id)
+        case .moveNote(let note):
+            guard let book = current, let x = note.x, let y = note.y else { return }
+            let destination = page
+            editScene { scene in
+                guard let i = scene.notes.firstIndex(where: { $0.id == note.id }),
+                      diaryOwnerAllowed(scene.notes[i], in: book) else { return }
+                scene.notes[i].move(x: x, y: y, page: destination)
+            }
         case .add:
             if current?.isSample == true { beginTodayImport() }
             else { panel = .add }

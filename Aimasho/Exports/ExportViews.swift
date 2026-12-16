@@ -43,7 +43,7 @@ struct RecapView: View {
                         .accessibilityIdentifier("recap.frame")
                         photoPicker(chosen)
                         PrintPrivacy(lang: lang, isPage: false,
-                                     note: lastHour.flatMap { book.scene(at: $0).notes.last },
+                                     notes: lastHour.flatMap { book.scene(at: $0).notes.last }.map { [$0] } ?? [],
                                      includeTitle: $includeTitle, includeNote: $includeNote)
                     }
                 }
@@ -154,23 +154,26 @@ struct PageExportView: View {
     let lang: Language
     let book: DiaryBook
     let hour: Int
-    let photos: [DiaryPhoto]
+    let page: Int
     @Environment(\.dismiss) private var dismiss
     @State private var includeTitle = false
-    @State private var includeNote = false
+    @State private var approvedNotes: [DiaryNote]?
 
     var body: some View {
+        let notes = book.pageNotes(at: hour, page: page)
+        // Incoming shared edits must never put unreviewed text into an open export.
+        let includeNote = Binding(get: { approvedNotes == notes }, set: { approvedNotes = $0 ? notes : nil })
+        let recipe = PrintRecipe.page(lang: lang, book: book, hour: hour, page: page,
+                                      includeTitle: includeTitle, includeNote: includeNote.wrappedValue)
         NavigationStack {
             Group {
-                if photos.isEmpty {
+                if recipe.times.isEmpty {
                     ContentUnavailableView(lang("사진을 먼저 추가해 주세요", "まず写真を追加してください"),
                                            systemImage: "photo.badge.plus")
                 } else {
-                    let recipe = PrintRecipe.page(lang: lang, book: book, hour: hour, photos: photos,
-                                                  includeTitle: includeTitle, includeNote: includeNote)
                     PrintPanel(lang: lang, recipe: recipe, height: 408) {
-                        PrintPrivacy(lang: lang, isPage: true, note: book.scene(at: hour).notes.last,
-                                     includeTitle: $includeTitle, includeNote: $includeNote)
+                        PrintPrivacy(lang: lang, isPage: true, notes: notes,
+                                     includeTitle: $includeTitle, includeNote: includeNote)
                     }
                 }
             }
@@ -192,7 +195,7 @@ struct PageExportView: View {
 private struct PrintPrivacy: View {
     let lang: Language
     let isPage: Bool
-    let note: DiaryNote?
+    let notes: [DiaryNote]
     @Binding var includeTitle: Bool
     @Binding var includeNote: Bool
 
@@ -201,12 +204,13 @@ private struct PrintPrivacy: View {
             Toggle(isPage ? lang("일기와 장면 제목 넣기", "日記と場面のタイトルを入れる")
                           : lang("일기 제목 넣기", "日記のタイトルを入れる"), isOn: $includeTitle)
                 .accessibilityIdentifier("print.title")
-            if let note, !note.body.isEmpty {
+            if !notes.isEmpty {
                 Toggle(isOn: $includeNote) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(isPage ? lang("마지막 한마디 넣기", "最後のひと言を入れる")
+                        Text(isPage ? lang("이 페이지의 한마디 \(notes.count)개 넣기", "このページのひと言を\(notes.count)件入れる")
                                     : lang("마지막 사진 시간대의 한마디 넣기", "最後の写真の時間帯のひと言を入れる"))
-                        Text(verbatim: note.body).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                        Text(verbatim: notes.map(\.body).joined(separator: " · "))
+                            .font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
                     }
                 }
                 .accessibilityIdentifier("print.note")

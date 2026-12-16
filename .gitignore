@@ -25,3 +25,4 @@ GoogleService-Info.plist
 firepit-log.txt
 *-debug.log
 *-debug.*.log
+/Config/Local.xcconfig

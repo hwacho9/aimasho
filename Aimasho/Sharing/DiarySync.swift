@@ -21,6 +21,20 @@ extension DiaryStore {
         return try await service.invite(id: id)
     }
 
+    func previewShared(token: String) async throws -> DiaryPreview {
+        guard let service, !unreadable else { throw DiaryServiceError.notConfigured }
+        guard let parsed = DiaryLink.token(from: token) else { throw DiaryServiceError.invalidInvite }
+        return try await service.preview(token: parsed)
+    }
+
+    func openShared(id: UUID) async throws {
+        guard let service, !unreadable else { throw DiaryServiceError.notConfigured }
+        let user = try await service.userID()
+        let state = try await service.read(id: id, revision: nil)
+        guard state.id == id else { throw DiaryServiceError.invalidResponse }
+        try await apply(state, as: user, joining: true)
+    }
+
     func joinShared(token: String, name: String) async throws -> UUID {
         guard let service, !unreadable else { throw DiaryServiceError.notConfigured }
         guard let parsed = DiaryLink.token(from: token) else { throw DiaryServiceError.invalidInvite }

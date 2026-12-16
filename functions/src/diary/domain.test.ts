@@ -47,6 +47,27 @@ describe("diary API validation", () => {
     }
   });
 
+  it("only accepts a single invite token for a preview", () => {
+    const preview = { action: "preview", token: "X_-".repeat(14) + "b" };
+    expect(command(preview)).toEqual(preview);
+    for (const value of [{ id }, { uid: peer }, { name: "x" }, { token: "short" },
+      { token: preview.token + "x" }, { token: "/".repeat(43) }, { token: 1 }]) {
+      expect(() => command({ ...preview, ...value })).toThrow(DiaryError);
+    }
+  });
+
+  it("keeps old notes, accepts normalized placements, and rejects incomplete or out-of-range data", () => {
+    expect(edit().scene.notes).toEqual([note]);
+    for (const value of [{ page: 0 }, { x: 0, y: 1 }, { x: 0.21, y: 0.67, page: 49 }]) {
+      const notes = [{ ...note, ...value }];
+      expect(edit({ ...page, notes }).scene.notes).toEqual(notes);
+    }
+    for (const value of [{ x: 0 }, { y: 0 }, { x: 0, y: 1.1 }, { x: -1, y: 0 }, { x: "0", y: 1 },
+      { x: NaN, y: 0 }, { page: "1" }, { page: -1 }, { page: 50 }, { page: 1.5 }]) {
+      expect(() => edit({ ...page, notes: [{ ...note, ...value }] })).toThrow(DiaryError);
+    }
+  });
+
   it("accepts ordinary recompressed JPEGs but rejects invalid, oversized and truncated data", () => {
     expect(command(add)).toEqual({ ...add, jpeg });
     for (const data of [jpeg.subarray(0, 100), Buffer.from("not an image"),
@@ -99,6 +120,21 @@ describe("shared page invariants", () => {
     const next = { ...page, title: "ランチ", notes: [note, { id: uuid(), uid: peer, body: "친구" }], stickers: [] };
     editScene(current, peer, edit(next));
     expect(current.scenes).toEqual([next]);
+  });
+
+  it("permits only the author to place, move, or unpin a note", () => {
+    const current = book();
+    const pinned = { ...note, page: 1, x: 0.5, y: 0.9 };
+    const place = edit({ ...page, notes: [pinned] });
+    expect(() => editScene(current, peer, place)).toThrow("forbidden");
+    editScene(current, owner, place);
+    for (const changed of [note, { ...pinned, x: 0.1 }, { ...pinned, y: 0.1 }, { ...pinned, page: 0 }]) {
+      expect(() => editScene(current, peer, edit({ ...page, notes: [changed] }))).toThrow("forbidden");
+    }
+    editScene(current, peer, edit({ ...page, notes: [pinned], title: "ランチ" }));
+    expect(current.scenes[0].notes).toEqual([pinned]);
+    editScene(current, owner, edit(page));
+    expect(current.scenes[0].notes).toEqual([note]);
   });
 
   it("removes completely empty pages after the author removes their last note", () => {

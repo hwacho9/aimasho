@@ -39,6 +39,12 @@ final class SharedFlowTests: XCTestCase {
         let invite = try await owner.inviteShared(id: id)
         let link = DiaryLink.url(token: invite.token)
         let token = try XCTUnwrap(DiaryLink.token(from: link.absoluteString))
+        let preview = try await guest.previewShared(token: token)
+        XCTAssertEqual(preview.id, id)
+        XCTAssertEqual(preview.title, "카페")
+        XCTAssertEqual(preview.memberCount, 1)
+        XCTAssertFalse(preview.joined)
+        XCTAssertTrue(guest.archive.books.isEmpty)
         let joined = try await guest.joinShared(token: token, name: "민")
         XCTAssertEqual(joined, id)
         try await owner.syncOnce(id: id)
@@ -73,6 +79,12 @@ final class SharedFlowTests: XCTestCase {
             XCTAssertEqual(book.scene(at: 12).notes.map(\.body), ["또 오자"])
             XCTAssertEqual(book.scene(at: 12).stickers, [sticker])
         }
+
+        XCTAssertTrue(owner.update { $0.edit(12) { $0.notes[0].move(x: 0.25, y: 0.8, page: 0) } })
+        try await owner.syncOnce(id: id)
+        try await guest.syncOnce(id: id)
+        XCTAssertEqual(guest.archive.current?.scene(at: 12).notes.first?.x, 0.25)
+        XCTAssertEqual(guest.archive.current?.scene(at: 12).notes.first?.y, 0.8)
 
         let guestPhoto = try XCTUnwrap(photos.last)
         XCTAssertTrue(guest.update { $0.retime(guestPhoto.id, minute: 13 * 60 + 1) })
@@ -187,6 +199,13 @@ final class SharedFlowTests: XCTestCase {
         let token = id.uuidString + "-invite"
         server.links[token] = id
         return DiaryInvite(token: token, expiresAt: Int(Date().timeIntervalSince1970) + 60)
+    }
+
+    func preview(token: String) async throws -> DiaryPreview {
+        guard let id = server.links[token], let book = server.books[id] else { throw DiaryServiceError.invalidInvite }
+        return DiaryPreview(id: id, title: book.title, memberCount: book.members.count,
+                            joined: book.members.contains { $0.uid == uid }, redeemed: false,
+                            expiresAt: Int(Date().timeIntervalSince1970) + 60)
     }
 
     func join(token: String, name: String) async throws -> SharedSnapshot {
