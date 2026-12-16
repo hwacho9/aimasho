@@ -28,6 +28,7 @@ struct LibraryView: View {
     let delete: (UUID) -> Void
     let capture: () -> Void
     let edit: (UUID, String, Date, [Int]) -> Bool
+    let shareWithGroup: (CompanionGroup) -> Void
 
     var pins = CompanionPins()
     @Environment(\.dismiss) private var dismiss
@@ -298,6 +299,14 @@ struct LibraryView: View {
             }
             .buttonStyle(ActionPill(tint: Theme.teal))
             .accessibilityIdentifier("library.new")
+            if let group {
+                Button { shareWithGroup(group) } label: {
+                    Label(lang("공동 일기", "みんなの日記"), systemImage: "person.2.badge.plus")
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .buttonStyle(ActionPill())
+                .accessibilityIdentifier("library.sharing")
+            }
             #if os(iOS)
             if group == nil {
                 Button(action: capture) {
@@ -366,23 +375,30 @@ private struct LibraryBookCard: View {
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityIdentifier("library.book.\(book.id)")
 
-            Menu {
-                if !book.isSample {
-                    Button(action: edit) {
-                        Label(lang("제목·날짜·친구 수정", "タイトル・日付・友だちを編集"), systemImage: "pencil")
-                    }.accessibilityIdentifier("library.edit")
+            if book.sharing != nil {
+                Image(systemName: "person.2.fill").font(.footnote.bold())
+                    .foregroundStyle(.white).frame(width: 32, height: 32)
+                    .background(Theme.teal, in: Circle()).padding(8)
+                    .accessibilityLabel(lang("함께 쓰는 일기", "みんなの日記")).allowsHitTesting(false)
+            } else {
+                Menu {
+                    if !book.isSample {
+                        Button(action: edit) {
+                            Label(lang("제목·날짜·친구 수정", "タイトル・日付・友だちを編集"), systemImage: "pencil")
+                        }.accessibilityIdentifier("library.edit")
+                    }
+                    Button(role: .destructive, action: delete) {
+                        Label(lang("일기 삭제", "日記を削除"), systemImage: "trash")
+                    }.accessibilityIdentifier("library.delete")
+                } label: {
+                    Image(systemName: "ellipsis").font(.footnote.bold())
+                        .foregroundStyle(Theme.ink).frame(width: 30, height: 30)
+                        .background(Theme.paper, in: Circle()).frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                Button(role: .destructive, action: delete) {
-                    Label(lang("일기 삭제", "日記を削除"), systemImage: "trash")
-                }.accessibilityIdentifier("library.delete")
-            } label: {
-                Image(systemName: "ellipsis").font(.footnote.bold())
-                    .foregroundStyle(Theme.ink).frame(width: 30, height: 30)
-                    .background(Theme.paper, in: Circle()).frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(4)
+                .accessibilityLabel(lang("\(book.title) 더보기", "「\(book.title)」のメニュー"))
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(4)
-            .accessibilityLabel(lang("\(book.title) 더보기", "「\(book.title)」のメニュー"))
         }
         .padding(.top, 5)
     }

@@ -134,3 +134,24 @@ enum PhotoFiles {
         return h * 60 + m
     }
 }
+
+extension PhotoFiles {
+    /// Bound the network copy without replacing the high-resolution image on the sender.
+    static func sharingJPEG(_ source: String) throws -> Data {
+        let jpeg = try storedJPEG(source)
+        if jpeg.count <= 700_000 { return jpeg }
+        guard let file = CGImageSourceCreateWithData(jpeg as CFData, nil) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        for size in [1400, 1080, 800, 560] {
+            guard let image = thumbnail(from: file, size: size) else { break }
+            let output = NSMutableData()
+            guard let writer = CGImageDestinationCreateWithData(
+                output as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil
+            ) else { break }
+            CGImageDestinationAddImage(writer, image, [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
+            if CGImageDestinationFinalize(writer), output.length <= 700_000 { return output as Data }
+        }
+        throw DiaryServiceError.limit
+    }
+}

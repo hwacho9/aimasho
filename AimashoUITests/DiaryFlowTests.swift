@@ -51,6 +51,49 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testInvitationNeedsExplicitJoinAndKeepsPersonalDiaryAvailable() {
+        let app = launch()
+        tap("home.sharing", in: app)
+        XCTAssertTrue(app.textFields["sharing.title"].waitForExistence(timeout: 5))
+        tap("sharing.joinTab", in: app)
+        let link = app.textFields["sharing.link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        link.typeText("invalid")
+        XCTAssertFalse(app.buttons["sharing.join"].isEnabled)
+        tap("sharing.close", in: app)
+        tap("home.new", in: app)
+        XCTAssertTrue(app.textFields["library.title"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testCreateSharedDiaryAndIssueQRWithEmulator() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AIMASHO_EMULATOR_HOST"] == "127.0.0.1")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestDiary", "-diary.language", "ko"]
+        app.launchEnvironment["AIMASHO_EMULATOR_HOST"] = "127.0.0.1"
+        app.launch()
+        tap("home.sharing", in: app)
+        let title = app.textFields["sharing.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Sunday picnic")
+        let name = app.textFields["sharing.name"]
+        name.tap()
+        name.typeText("Sung")
+        tap("sharing.create", in: app)
+        tap("sharing.invite", in: app)
+        XCTAssertTrue(app.buttons["sharing.share"].waitForExistence(timeout: 10))
+        snapshot("aimasho-invite", in: app)
+        tap("sharing.open", in: app)
+        XCTAssertTrue(app.buttons["diary.shared"].waitForExistence(timeout: 8))
+        snapshot("aimasho-shared", in: app)
+        tap("diary.shared", in: app)
+        XCTAssertTrue(app.buttons["sharing.invite"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testSwitchHourDecorateAndPreviewPage() {
         let app = openSample()
         tap("diary.hour.12", in: app)

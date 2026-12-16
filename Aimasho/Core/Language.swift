@@ -3,7 +3,10 @@ import Foundation
 extension UserDefaults {
     static let diaryPreferences: UserDefaults = {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-uiTestDiary"),
+        if ProcessInfo.processInfo.arguments.contains("-uiTestDiary") ||
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ||
+            ProcessInfo.processInfo.arguments.first?.contains("xctest") == true ||
+            NSClassFromString("XCTestCase") != nil,
            let suite = UserDefaults(suiteName: "app.aimasho.tests.\(UUID().uuidString)") {
             return suite
         }
