@@ -1,1 +1,2 @@
 "NSPhotoLibraryAddUsageDescription" = "選択した写真日記や振り返りカードを写真ライブラリに保存します。";
+"NSCameraUsageDescription" = "いま撮った写真を今日の写真日記に貼り付けます。";

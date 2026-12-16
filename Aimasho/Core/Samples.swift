@@ -13,10 +13,10 @@ extension DiaryBook {
         var outing = DiaryBook(title: "여름의 끝, 가마쿠라", japanese: "夏の終わり、鎌倉",
                                date: date(8, 29, 10), people: [0, 1, 2], isSample: true)
         outing.add([
-            DiaryPhoto(source: "crossing", minute: 618, person: 1),
-            DiaryPhoto(source: "friends", minute: 932, person: 0),
+            DiaryPhoto(source: "crossing", minute: 618, person: 1, isPick: true),
+            DiaryPhoto(source: "friends", minute: 932, person: 0, isPick: true),
             DiaryPhoto(source: "window", minute: 622, person: 0),
-            DiaryPhoto(source: "soda", minute: 760, person: 2),
+            DiaryPhoto(source: "soda", minute: 760, person: 2, isPick: true),
             DiaryPhoto(source: "pudding", minute: 762, person: 1),
             DiaryPhoto(source: "shell", minute: 938, person: 2),
             DiaryPhoto(source: "shadows", minute: 1036, person: 2),
@@ -30,7 +30,7 @@ extension DiaryBook {
         ]
         var cafe = DiaryBook(title: "점심시간의 작은 휴가", japanese: "お昼休みの小さな旅",
                              date: date(7, 10, 12), people: [0, 2], isSample: true)
-        cafe.add([DiaryPhoto(source: "soda", minute: 760, person: 0), DiaryPhoto(source: "pudding", minute: 762, person: 2)])
+        cafe.add([DiaryPhoto(source: "soda", minute: 760, person: 0, isPick: true), DiaryPhoto(source: "pudding", minute: 762, person: 2, isPick: true)])
         cafe.scenes[12] = moment("오늘은 크림소다", "今日はクリームソーダ", 2, "내 건 메론 맛!", "私のはメロン味！", "soda")
         return [outing, cafe]
     }

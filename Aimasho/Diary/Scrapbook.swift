@@ -48,13 +48,25 @@ struct BindingRings: View {
     }
 }
 
-private struct Tape: View {
+private struct DiaryPaperKey: EnvironmentKey {
+    static let defaultValue = PaperStyle.classic
+}
+
+extension EnvironmentValues {
+    var diaryPaper: PaperStyle {
+        get { self[DiaryPaperKey.self] }
+        set { self[DiaryPaperKey.self] = newValue }
+    }
+}
+
+struct Tape: View {
+    @Environment(\.diaryPaper) private var paper
     let left: Bool
 
     var body: some View {
         Canvas { context, size in
             let rect = CGRect(origin: .zero, size: size)
-            context.fill(Path(rect), with: .color(left ? Color(red: 0.52, green: 0.81, blue: 0.72) : Color(red: 0.94, green: 0.56, blue: 0.45)))
+            context.fill(Path(rect), with: .color(left ? paper.tapeA : paper.tapeB))
             var path = Path()
             for x in stride(from: -size.height, to: size.width, by: 6) {
                 path.move(to: CGPoint(x: x, y: 0))
@@ -85,7 +97,7 @@ private struct PastedPhoto: View {
             .accessibilityIdentifier("diary.photo." + photo.time)
             HStack(spacing: 4) {
                 if !first { Spacer(minLength: 0) }
-                AvatarView(person: photo.person, size: 18)
+                if width >= 128 { AvatarView(person: photo.person, size: 18) }
                 Text(lang.name(photo.person)).font(.system(size: 12, weight: .bold))
                 Text(photo.time).font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.muted).fixedSize()
@@ -102,7 +114,7 @@ private struct PastedPhoto: View {
                 .offset(x: -width * 0.05, y: -7)
         }
         .overlay(alignment: .topTrailing) {
-            Button { action(photo.isPick ? .recap : .pick(photo.id)) } label: {
+            Button { action(.pick(photo.id)) } label: {
                 Image(systemName: photo.isPick ? "star.fill" : "star")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(photo.isPick ? Color.orange : Theme.muted)
@@ -110,7 +122,8 @@ private struct PastedPhoto: View {
                     .background(Theme.paper, in: Circle()).shadow(color: .black.opacity(0.2), radius: 2, y: 1)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel(lang.name(photo.person) + " " + (photo.isPick ? lang("리캡 보기", "振り返る") : lang("대표 사진으로 선택", "代表写真にする")))
+            .accessibilityLabel(lang.name(photo.person) + " " + (photo.isPick ? lang("별표 떼기", "星を外す") : lang("별표 붙이기", "星をつける")))
+            .accessibilityAddTraits(photo.isPick ? .isSelected : [])
             .accessibilityIdentifier("diary.star." + photo.time)
             .padding(3)
         }
@@ -174,7 +187,7 @@ struct PhotoSpread: View {
                 if photos.isEmpty {
                     Button { action(.add) } label: {
                         VStack(spacing: 11) {
-                            Image(systemName: "camera").font(.system(size: 32, weight: .light))
+                            Image(systemName: "photo.badge.plus").font(.system(size: 32, weight: .light))
                             Text(lang("사진을 한 장 또는 여러 장 골라보세요", "写真を一枚でも、何枚でも"))
                                 .font(.subheadline).multilineTextAlignment(.center)
                         }

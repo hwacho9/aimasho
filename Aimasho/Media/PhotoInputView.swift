@@ -28,6 +28,7 @@ struct PhotoInputView: View {
     let lang: Language
     let people: [Int]
     let defaultMinute: Int
+    let destination: String
     let onAdd: ([PhotoDraft]) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -51,7 +52,12 @@ struct PhotoInputView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    authors
+                    Label(destination, systemImage: "book.closed")
+                        .font(.headline).lineLimit(2)
+                    Text(lang("선택한 사진은 이 일기에 촬영 시각 순으로 붙어요. 시간을 눌러 바꿀 수 있어요.",
+                              "選んだ写真はこの日記に撮影時刻順で並びます。時刻はタップして変更できます。"))
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                    if people.count > 1 { authors }
                     picker
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle")
@@ -134,12 +140,6 @@ struct PhotoInputView: View {
                 }
             }
             .scrollIndicators(.hidden)
-            Text(lang(
-                "한 번에 여러 장을 골라보세요. 첫 사진이 대표가 되고 나중에 별표로 바꿀 수 있어요.",
-                "一度に何枚でも選べます。最初の一枚が代表写真になり、後から星で変更できます。"
-            ))
-            .font(.subheadline)
-            .foregroundStyle(Theme.muted)
         }
     }
 
@@ -184,7 +184,7 @@ struct PhotoInputView: View {
                             selected.append(Choice(origin: .sample(sample.name), minute: sample.minute))
                         }
                     } label: {
-                        tile(PhotoFiles.image(sample.name))
+                        tile(PhotoFiles.preview(sample.name))
                             .overlay(alignment: .bottomLeading) {
                                 Text(time)
                                     .font(.caption2.monospacedDigit().bold())

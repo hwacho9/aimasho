@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DiaryAction {
-    case library, settings, planner, itinerary, recap, add, note, edit, export, stickers
+    case home, library, companions, settings, capture, stationery, recap, add, note, edit, export, stickers
     case show(Int, Int), photo(UUID), pick(UUID), move(DiarySticker), stick(String), unstick(UUID)
 }
 
@@ -38,8 +38,7 @@ struct DiaryPage: View {
         .padding(.vertical, width > 420 ? 32 : 20)
         .background {
             ZStack {
-                Theme.paper
-                PaperTexture(grid: true)
+                PaperSurface(style: book.paperStyle)
                 LinearGradient(colors: [.black.opacity(0.13), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.068, y: 0.5))
             }
         }
@@ -47,7 +46,7 @@ struct DiaryPage: View {
         .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
         .background(Theme.paper.opacity(0.92), in: RoundedRectangle(cornerRadius: 7).offset(y: 3))
         .padding(6).padding(.bottom, 4)
-        .background(Theme.binding, in: RoundedRectangle(cornerRadius: 11))
+        .background(book.paperStyle.binding, in: RoundedRectangle(cornerRadius: 11))
         .overlay { BindingRings() }
         .foregroundStyle(Theme.ink)
         .buttonStyle(.plain)
@@ -62,7 +61,9 @@ struct DiaryPage: View {
             if (0..<pageCount).contains(pair + delta) {
                 action(.show(hour, pair + delta))
             } else if book.hours.indices.contains(position + delta) {
-                action(.show(book.hours[position + delta], 0))
+                let next = book.hours[position + delta]
+                let lastPair = max(0, book.pictures(at: next).count - 1) / 2
+                action(.show(next, delta < 0 ? lastPair : 0))
             }
         }
     }
@@ -103,7 +104,7 @@ struct DiaryPage: View {
                     Text(time).font(.system(size: 13, weight: active ? .bold : .medium, design: .monospaced))
                         .foregroundStyle(active ? Theme.coral : Theme.muted)
                 }
-                .frame(width: max(58, contentWidth / CGFloat(book.hours.count)), height: 44)
+                .frame(width: book.hours.count <= 4 ? contentWidth / CGFloat(book.hours.count) : 64, height: 44)
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier("diary.hour.\(value)")
@@ -115,8 +116,8 @@ struct DiaryPage: View {
     private var heading: some View {
         HStack(spacing: 6) {
             Button { action(.edit) } label: {
-                Text(scene.title.isEmpty ? lang("이 시간, 우리", "この時間の私たち") : scene.title)
-                    .font(.system(size: width > 430 ? 26 : 21, weight: .heavy, design: .rounded))
+                Text(scene.title.isEmpty ? lang("이 순간에 제목 붙이기", "この瞬間にタイトルを") : scene.title)
+                    .font(.system(size: width > 430 ? 26 : min(21, contentWidth * 0.077), weight: .heavy, design: .rounded))
                     .tracking(-0.7).lineLimit(2).minimumScaleFactor(0.78)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -169,7 +170,15 @@ struct DiaryPage: View {
         }.rotationEffect(.degrees(-1)).accessibilityIdentifier("diary.notes")
     }
 
-    private var controls: some View {
+    @ViewBuilder private var controls: some View {
+        if contentWidth < 265 {
+            actionBar.labelStyle(.titleOnly)
+        } else {
+            actionBar
+        }
+    }
+
+    private var actionBar: some View {
         HStack(spacing: 5) {
             Button { action(.note) } label: {
                 Label(lang("한마디", "ひと言"), systemImage: "pencil").frame(minHeight: 44)
@@ -181,8 +190,8 @@ struct DiaryPage: View {
             Spacer(minLength: 1)
             Button { action(.add) } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                    Text(lang("사진 추가", "写真を追加"))
+                    if contentWidth >= 225 { Image(systemName: "plus") }
+                    Text(book.isSample ? lang("오늘 추가", "今日に追加") : lang("사진 추가", "写真を追加"))
                 }
             }
             .buttonStyle(ActionPill()).accessibilityIdentifier("diary.add")
@@ -206,9 +215,16 @@ struct DiaryPage: View {
                 }
             }
             HStack {
-                Text(lang("끌어서 원하는 곳에 붙여봐요", "ドラッグして好きな場所へ"))
+                Text(lang("끌어서 붙이기", "ドラッグして貼る"))
                     .font(.footnote).foregroundStyle(Theme.muted)
-                Spacer()
+                Spacer(minLength: 0)
+                if let last = scene.stickers.last {
+                    Button { action(.unstick(last.id)) } label: {
+                        Image(systemName: "arrow.uturn.backward").frame(width: 42, height: 44)
+                    }
+                    .accessibilityLabel(lang("마지막 스티커 떼기", "最後のシールをはがす"))
+                    .accessibilityIdentifier("sticker.undo")
+                }
                 Button { action(.stickers) } label: {
                     Label(lang("완료", "完了"), systemImage: "checkmark")
                 }.buttonStyle(ActionPill(tint: Theme.teal)).accessibilityIdentifier("sticker.done")

@@ -27,16 +27,15 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSCameraUsageDescription: "지금 찍은 사진을 오늘의 사진 일기에 바로 붙입니다."
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations: {}
     sources:
+      # Copy images individually. A top-level Resources folder breaks iOS code signing.
       - path: Aimasho
-        excludes: [Resources, Support, AppIcon.xcassets]
+        excludes: [Support, AppIcon.xcassets]
       - Aimasho/AppIcon.xcassets
-      - path: Aimasho/Resources
-        type: folder
-        buildPhase: resources
       - path: Aimasho/Support/Localizable
     settings:
       base:
@@ -62,11 +61,8 @@ targets:
         CFBundleIconFile: MacIcon.icns
     sources:
       - path: Aimasho
-        excludes: [Resources, Support, AppIcon.xcassets]
+        excludes: [Support, AppIcon.xcassets]
       - path: Aimasho/Support/MacIcon.icns
-        buildPhase: resources
-      - path: Aimasho/Resources
-        type: folder
         buildPhase: resources
       - path: Aimasho/Support/Localizable
     settings:

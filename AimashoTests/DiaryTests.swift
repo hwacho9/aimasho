@@ -15,38 +15,38 @@ final class DiaryTests: XCTestCase {
         return DiaryDisk(url: root.appendingPathComponent("library/books.json"))
     }
 
-    func testFirstUploadWinsRegardlessOfClockOrderAndChangingPickOnlyAffectsItsOwner() throws {
+    func testIndependentFavoritesSurviveSortingAndRemoval() throws {
         var book = try emptyBook()
-        let coffee = DiaryPhoto(source: "soda", minute: 760, person: 1)
+        let coffee = DiaryPhoto(source: "soda", minute: 760, person: 0)
         let sea = DiaryPhoto(source: "beach", minute: 1049, person: 0)
-        let earlier = DiaryPhoto(source: "window", minute: 622, person: 0, isPick: true)
+        let earlier = DiaryPhoto(source: "window", minute: 622, person: 0)
         book.add([coffee, sea, earlier])
-
-        XCTAssertEqual(book.photos.map(\.id), [earlier.id, coffee.id, sea.id])
-        XCTAssertEqual(book.picks.map(\.id), [sea.id, coffee.id])
+        XCTAssertTrue(book.picks.isEmpty)
+        book.pick(sea.id)
         book.pick(earlier.id)
         book.pick(UUID())
-        XCTAssertEqual(book.picks.map(\.id), [earlier.id, coffee.id])
-        XCTAssertEqual(book.photos.filter(\.isPick).count, 2)
-        XCTAssertEqual(book.photos.map(\.id), [earlier.id, coffee.id, sea.id])
+        XCTAssertEqual(book.picks.map(\.id), [earlier.id, sea.id])
+        book.pick(earlier.id)
+        XCTAssertEqual(book.picks.map(\.id), [sea.id])
+        XCTAssertEqual(book.remove(sea.id)?.source, "beach")
+        XCTAssertNil(book.remove(sea.id))
+        XCTAssertTrue(book.picks.isEmpty)
+        XCTAssertEqual(book.photos.map(\.id), [earlier.id, coffee.id])
     }
 
-    func testRemovingPickFallsBackToEarliestRemainingPhotoByThatFriend() throws {
+    func testRetimeMovesOnlyPhotoAndFindsItsNewSpread() throws {
         var book = try emptyBook()
-        let chosen = DiaryPhoto(source: "friends", minute: 932, person: 0)
-        let other = DiaryPhoto(source: "crossing", minute: 618, person: 1)
-        let late = DiaryPhoto(source: "sunset", minute: 1066, person: 0)
-        let early = DiaryPhoto(source: "soda", minute: 760, person: 0)
-        book.add([chosen, other, late, early])
-
-        XCTAssertEqual(book.remove(chosen.id)?.source, "friends")
-        XCTAssertNil(book.remove(chosen.id))
-        XCTAssertEqual(book.picks.map(\.id), [early.id, other.id])
-        book.remove(late.id)
-        XCTAssertEqual(book.picks.map(\.id), [early.id, other.id])
-        book.remove(early.id)
-        XCTAssertEqual(book.picks.map(\.id), [other.id])
-        XCTAssertEqual(book.hours, [10])
+        let last = DiaryPhoto(source: "friends", minute: 932, person: 0, isPick: true)
+        book.add([last, DiaryPhoto(source: "crossing", minute: 618, person: 0),
+                  DiaryPhoto(source: "soda", minute: 619, person: 0)])
+        book.edit(15) { $0.title = "At the beach" }
+        book.retime(last.id, minute: 620)
+        book.retime(last.id, minute: 1440)
+        XCTAssertEqual(book.hours, [10, 15])
+        XCTAssertEqual(book.spread(for: last.id)?.hour, 10)
+        XCTAssertEqual(book.spread(for: last.id)?.pair, 1)
+        XCTAssertEqual(book.picks.first?.minute, 620)
+        XCTAssertEqual(book.scene(at: 15).title, "At the beach")
     }
 
     func testClockBoundariesStableOrderAndInvalidOrDuplicatePhotos() throws {
@@ -97,7 +97,7 @@ final class DiaryTests: XCTestCase {
         var outing = try XCTUnwrap(samples.first)
         XCTAssertEqual(outing.hours, [10, 12, 15, 17])
         XCTAssertEqual(outing.photos.count, 8)
-        XCTAssertEqual(outing.picks.map(\.source), ["friends", "crossing", "soda"])
+        XCTAssertEqual(outing.picks.map(\.source), ["crossing", "soda", "friends"])
         outing.edit(10) { $0.notes.append(DiaryNote(person: 2, body: "오늘 좋았어")) }
         let ja = outing.localized(.ja)
         XCTAssertEqual(ja.title, "夏の終わり、鎌倉")
@@ -158,19 +158,108 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: disk.url), corrupt)
     }
 
-    func testFinishedPlanRetainsItsChecklistStationAndExpenseBreakdown() throws {
+    func testOldArchiveRoundTripsWithoutLosingAttachedFields() throws {
         let disk = temporaryDisk()
-        var plan = MeetupPlan(title: "Trip", people: [0, 1, 2], tasks: ["Camera"])
-        plan.startVoting()
-        plan.pickedDay = plan.best?.day
-        plan.station = .kobe
-        plan.step = .outing
-        plan.tasks[0].done = true
-        plan.yen = 7285
-        let book = DiaryBook(title: plan.title, date: try XCTUnwrap(plan.meeting), people: plan.attendees, plan: plan)
-        try disk.save(DiaryArchive(books: [book]))
-        let restored = try XCTUnwrap(disk.load()?.current?.plan)
-        XCTAssertEqual(restored, plan)
-        XCTAssertEqual(restored.attendees.map(restored.share).reduce(0, +), 7285)
+        let book = try emptyBook()
+        let data = try JSONEncoder().encode(book)
+        var original = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let payload: [String: Any] = [
+            "id": UUID().uuidString, "step": 3, "title": "Trip", "people": [0, 2],
+            "options": [["day": 200.6, "answers": ["0": 1, "2": 2]]], "time": 250.6,
+            "pickedDay": 200.6, "guestName": "Friend", "station": 2, "early": 3,
+            "tasks": [["id": UUID().uuidString, "title": "Camera", "done": true]], "yen": 7285
+        ]
+        original["plan"] = payload
+        let legacy = try JSONDecoder().decode(DiaryBook.self, from: JSONSerialization.data(withJSONObject: original))
+        XCTAssertEqual(legacy.paperStyle, .classic)
+        var archive = DiaryArchive(books: [legacy])
+        archive.update { $0.paperID = "dusk" }
+        try disk.save(archive)
+        let edited = try XCTUnwrap(disk.load()?.current)
+        XCTAssertEqual(edited.paperStyle, .dusk)
+        let restored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edited.plan))
+        XCTAssertEqual(restored as? NSDictionary, payload as NSDictionary)
+    }
+
+    @MainActor
+    func testAutoCaptureCreatesOnlyOneBookAndSkipsSameDaySample() async throws {
+        let disk = temporaryDisk()
+        let sample = try XCTUnwrap(DiaryBook.samples.first)
+        try disk.save(DiaryArchive(books: [sample]))
+        let store = DiaryStore(disk: disk)
+        let file = try XCTUnwrap(Resources.url("soda", "jpg"))
+        let photo = try PhotoFiles.prepare(Data(contentsOf: file))
+        let shutter = sample.date.addingTimeInterval(7 * 60)
+        defer { store.archive.current?.photos.forEach { PhotoFiles.remove($0.source) } }
+        for index in 0..<3 {
+            let spread = await store.capture(photo, at: shutter, lang: .ko)
+            XCTAssertEqual(spread?.hour, 10)
+            XCTAssertEqual(spread?.pair, index / 2)
+        }
+        let restored = try XCTUnwrap(disk.load())
+        let personal = try XCTUnwrap(restored.current)
+        XCTAssertEqual(restored.books.count, 2)
+        XCTAssertEqual(restored.books.last, sample)
+        XCTAssertFalse(personal.isSample)
+        XCTAssertEqual(personal.people, [0])
+        XCTAssertEqual(personal.photos.map(\.time), ["10:07", "10:07", "10:07"])
+        XCTAssertTrue(personal.photos.allSatisfy { PhotoFiles.image($0.source) != nil })
+        XCTAssertEqual(try PhotoFiles.storedJPEG(personal.photos[0].source), photo.jpeg)
+        XCTAssertThrowsError(try PhotoFiles.storedJPEG("../diaries.json"))
+    }
+
+    func testCalendarPreservesTheLocalDayOfAnOutingAfterTravel() throws {
+        var japan = Calendar(identifier: .gregorian)
+        japan.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        var california = japan
+        california.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let capture = try XCTUnwrap(japan.date(from: DateComponents(year: 2026, month: 8, day: 1, hour: 1)))
+        var library = DiaryArchive(books: [])
+        library.ensureDay(at: capture, lang: .ja, calendar: japan)
+        let book = try XCTUnwrap(library.current)
+        XCTAssertEqual(book.startMinute, 60)
+        XCTAssertEqual(california.component(.month, from: capture), 7)
+        let local = book.calendarDate(in: california)
+        XCTAssertEqual(california.component(.month, from: local), 8)
+        XCTAssertNil(library.bookForCapture(at: capture, calendar: california))
+        XCTAssertEqual(library.bookForCapture(at: local, calendar: california), book)
+        XCTAssertEqual(LibraryIndex(books: [book], month: local, day: local, calendar: california).books, [book])
+    }
+
+    func testMidnightAndMultipleOutingsChooseIntendedDiary() throws {
+        let start = Calendar.current.startOfDay(for: try emptyBook().date)
+        let before = start.addingTimeInterval(-1)
+        var library = DiaryArchive(books: [])
+        library.ensureDay(at: before, lang: .ja)
+        let yesterday = try XCTUnwrap(library.current)
+        library.ensureDay(at: start, lang: .ja)
+        let first = try XCTUnwrap(library.current)
+        XCTAssertNotEqual(yesterday.id, first.id)
+        let second = DiaryBook(title: "Night", date: start, people: [0])
+        library.insert(second)
+        library.activeID = first.id
+        library.ensureDay(at: start, lang: .ja)
+        XCTAssertEqual(library.activeID, first.id)
+        library.activeID = yesterday.id
+        library.ensureDay(at: start, lang: .ja)
+        XCTAssertEqual(library.activeID, second.id)
+        XCTAssertEqual(library.books.count, 3)
+    }
+
+    @MainActor
+    func testFailureRollsBackNewDayAndRemovesUncommittedFiles() async throws {
+        let disk = temporaryDisk()
+        let store = DiaryStore(disk: disk)
+        let old = store.archive
+        let file = try XCTUnwrap(Resources.url("soda", "jpg"))
+        let source = try PhotoFiles.write(PhotoFiles.prepare(Data(contentsOf: file)))
+        defer { PhotoFiles.remove(source) }
+        XCTAssertNotNil(PhotoFiles.image(source))
+        try FileManager.default.createDirectory(at: disk.url, withIntermediateDirectories: true)
+        let result = store.receive([PhotoDraft(source: source, minute: 0, person: 0)], on: .now)
+        XCTAssertNil(result)
+        XCTAssertTrue(store.savingFailed)
+        XCTAssertEqual(store.archive, old)
+        XCTAssertNil(PhotoFiles.image(source))
     }
 }
