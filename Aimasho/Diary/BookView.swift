@@ -54,7 +54,12 @@ struct BookView: View {
 
     private func bar(wide: Bool, compact: Bool) -> some View {
         HStack(spacing: wide ? 22 : compact ? 6 : 9) {
-            Button { action(.library) } label: { Brand() }.accessibilityIdentifier("brand")
+            Button { action(.home) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.left").fontWeight(.bold)
+                    Text(lang("홈", "ホーム"))
+                }.frame(minWidth: 44, minHeight: 44)
+            }.accessibilityIdentifier("diary.home")
             if !compact { Divider().frame(height: 21) }
             Button { action(.library) } label: {
                 HStack(spacing: 6) {

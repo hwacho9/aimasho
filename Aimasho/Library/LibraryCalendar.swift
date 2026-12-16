@@ -5,6 +5,7 @@ struct LibraryCalendar: View {
     let index: LibraryIndex
     @Binding var month: Date
     @Binding var selected: Date?
+    var onOpen: ((Date, [DiaryBook]) -> Void)? = nil
     private let calendar = Calendar(identifier: .gregorian)
 
     var body: some View {
@@ -19,7 +20,7 @@ struct LibraryCalendar: View {
                 Spacer(minLength: 0)
                 Button {
                     month = .now
-                    selected = calendar.startOfDay(for: month)
+                    selected = onOpen == nil ? calendar.startOfDay(for: month) : nil
                 } label: {
                     Text(lang("오늘", "今日")).font(.subheadline.bold()).foregroundStyle(Theme.teal)
                         .padding(.horizontal, 12).padding(.vertical, 6)
@@ -68,7 +69,11 @@ struct LibraryCalendar: View {
         let number = calendar.component(.day, from: date)
         let cover = books.lazy.compactMap(\.libraryCover).first
         return Button {
-            selected = active ? nil : date
+            if let onOpen {
+                onOpen(date, books)
+            } else {
+                selected = active ? nil : date
+            }
         } label: {
             ZStack {
                 if !books.isEmpty {

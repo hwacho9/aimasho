@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DiaryAction {
-    case library, settings, capture, stationery, recap, add, note, edit, export, stickers
+    case home, library, settings, capture, stationery, recap, add, note, edit, export, stickers
     case show(Int, Int), photo(UUID), pick(UUID), move(DiarySticker), stick(String), unstick(UUID)
 }
 

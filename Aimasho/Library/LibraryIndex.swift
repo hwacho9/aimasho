@@ -45,3 +45,32 @@ extension DiaryBook {
         (photos.first { $0.isPick } ?? photos.first)?.source
     }
 }
+
+struct DiaryHomeIndex {
+    let today: DiaryBook?
+    let recent: [DiaryBook]
+    let examples: [DiaryBook]
+    let memory: DiaryBook?
+
+    init(archive: DiaryArchive, now: Date, calendar: Calendar = .current) {
+        let library = LibraryIndex(books: archive.books, calendar: calendar)
+        today = archive.bookForCapture(at: now, calendar: calendar)
+        recent = Array(library.books.prefix(6))
+        examples = library.samples
+
+        let start = calendar.startOfDay(for: now)
+        let past = library.books.filter { !$0.photos.isEmpty && $0.calendarDate(in: calendar) < start }
+        let stamp = calendar.dateComponents([.month, .day], from: now)
+        let anniversaries = past.filter {
+            calendar.dateComponents([.month, .day], from: $0.calendarDate(in: calendar)) == stamp
+        }
+        let candidates = anniversaries.isEmpty ? past : anniversaries
+        let visible = Set(recent.map(\.id))
+        let older = candidates.filter { !visible.contains($0.id) }
+        let pool = older.isEmpty ? candidates : older
+
+        // Rotate on local calendar days, including leap days and changes of UTC offset.
+        let day = calendar.ordinality(of: .day, in: .era, for: start) ?? 0
+        memory = pool.isEmpty ? nil : pool[day % pool.count]
+    }
+}

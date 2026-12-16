@@ -15,7 +15,7 @@ struct AimashoApp: App {
 }
 
 private enum Panel: String, Identifiable {
-    case library, add, today, note, photo, export, recap, stationery, settings
+    case library, newBook, add, today, note, photo, export, recap, stationery, settings
     var id: String { rawValue }
 }
 
@@ -49,6 +49,8 @@ struct DiaryRoot: View {
     @State private var selectedHour: Int?
     @State private var pair = 0
     @State private var editing = false
+    @State private var showingDiary = false
+    @State private var newBookDay = Date()
     @State private var panel: Panel?
     @State private var nextPanel: Panel?
     @State private var camera = false
@@ -95,19 +97,20 @@ struct DiaryRoot: View {
                 } description: {
                     Text(lang("기존 파일은 덮어쓰지 않았어요.", "元のファイルは変更されていません。"))
                 } actions: { Button(lang("다시 시도", "再試行")) { store.reload() } }
-            } else if let current {
-                BookView(lang: lang, book: current, hour: hour, pair: page, editing: editing, action: handle)
-                    .id([current.id.uuidString] + current.people.map(lang.name))
             } else {
-                ContentUnavailableView {
-                    Label(lang("첫 사진 일기", "最初の写真日記"), systemImage: "book.pages")
-                } description: {
-                    Text(lang("오늘의 첫 사진을 찍거나, 사진첩에서 기록할 날짜를 골라보세요.", "今日の一枚を撮るか、アルバムから記録する日を選びましょう。"))
-                } actions: {
-                    Button { startCapture() } label: { CaptureLabel(lang: lang) }
-                        .buttonStyle(ActionPill()).accessibilityIdentifier("diary.capture")
-                    Button(lang("사진첩 열기", "アルバムを開く")) { panel = .library }
-                        .accessibilityIdentifier("diary.library")
+                NavigationStack {
+                    DiaryHome(lang: lang, archive: store.archive, open: open, newBook: { date in
+                        newBookDay = date
+                        panel = .newBook
+                    }, capture: startCapture, importToday: beginTodayImport,
+                    library: { panel = .library }, settings: { panel = .settings })
+                    .navigationDestination(isPresented: $showingDiary) {
+                        if let current {
+                            BookView(lang: lang, book: current, hour: hour, pair: page, editing: editing, action: handle)
+                                .id([current.id.uuidString] + current.people.map(lang.name))
+                                .navigationBarBackButtonHidden()
+                        }
+                    }
                 }
             }
         }
@@ -181,8 +184,10 @@ struct DiaryRoot: View {
     }
 
     private func open(_ id: UUID) {
-        if store.commit({ $0.activeID = id }) {
+        guard store.archive.books.contains(where: { $0.id == id }) else { return }
+        if store.archive.activeID == id || store.commit({ $0.activeID = id }) {
             selectedHour = nil; pair = 0; editing = false
+            showingDiary = true
             transition()
         }
     }
@@ -190,6 +195,7 @@ struct DiaryRoot: View {
     private func create(title: String, date: Date, people: [Int]) {
         if store.commit({ $0.insert(DiaryBook(title: title, date: date, people: people, dayZone: TimeZone.current.identifier)) }) {
             selectedHour = nil; pair = 0; editing = false
+            showingDiary = true
             transition(to: .add)
         }
     }
@@ -216,6 +222,7 @@ struct DiaryRoot: View {
                 selectedHour = destination.hour
                 pair = destination.pair
                 editing = false
+                showingDiary = true
                 pendingShot = nil
                 feedback = lang("오늘 일기에 한 장 붙였어요", "今日の日記に一枚貼りました")
             }
@@ -229,13 +236,34 @@ struct DiaryRoot: View {
             selectedHour = destination.hour
             pair = destination.pair
             editing = false
+            showingDiary = true
             feedback = lang("사진 \(drafts.count)장을 시간순으로 넣었어요", "写真を\(drafts.count)枚追加しました")
             transition()
         }
     }
 
+    private func editBook(_ id: UUID, title: String, date: Date) -> Bool {
+        store.commit { library in
+            guard let index = library.books.firstIndex(where: { $0.id == id && !$0.isSample }) else { return }
+            library.books[index].title = title
+            library.books[index].date = date
+            library.books[index].dayZone = TimeZone.current.identifier
+        }
+    }
+
     @ViewBuilder private func sheet(for item: Panel) -> some View {
         switch item {
+        case .newBook:
+            NavigationStack {
+                LibraryEditor(lang: lang, book: nil, day: newBookDay, create: create, edit: editBook)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(lang("취소", "キャンセル")) { transition() }
+                                .accessibilityIdentifier("home.cancelNew")
+                        }
+                    }
+            }
+            .diarySheet()
         case .settings:
             SettingsSheet(lang: lang) { language = (lang == .ko ? Language.ja : .ko).rawValue }
         case .library:
@@ -243,18 +271,15 @@ struct DiaryRoot: View {
                         activeID: store.archive.activeID, open: open,
                         create: create,
                         delete: { id in
-                            if store.commit({ $0.remove(id) }) { selectedHour = nil; pair = 0; editing = false }
+                            let deletingOpenBook = current?.id == id
+                            if store.commit({ $0.remove(id) }), deletingOpenBook {
+                                showingDiary = false
+                                selectedHour = nil; pair = 0; editing = false
+                            }
                         }, capture: {
                             cameraAfterDismiss = true
                             transition()
-                        }, edit: { id, title, date in
-                            store.commit { library in
-                                guard let index = library.books.firstIndex(where: { $0.id == id && !$0.isSample }) else { return }
-                                library.books[index].title = title
-                                library.books[index].date = date
-                                library.books[index].dayZone = TimeZone.current.identifier
-                            }
-                        })
+                        }, edit: editBook)
                 .diarySheet()
         case .today:
             let destination = store.archive.bookForCapture(at: importingDay)
@@ -330,6 +355,10 @@ struct DiaryRoot: View {
 
     private func handle(_ action: DiaryAction) {
         switch action {
+        case .home:
+            editing = false
+            feedback = nil
+            showingDiary = false
         case .library: panel = .library
         case .capture: startCapture()
         case .stationery: panel = .stationery
