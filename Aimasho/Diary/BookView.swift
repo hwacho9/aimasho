@@ -1,5 +1,20 @@
 import SwiftUI
 
+struct CaptureLabel: View {
+    let lang: Language
+    var body: some View {
+        HStack(spacing: 5) {
+            #if os(iOS)
+            Image(systemName: "camera.fill")
+            Text(lang("지금 찍기", "今撮る"))
+            #else
+            Image(systemName: "photo.badge.plus")
+            Text(lang("오늘 기록", "今日の記録"))
+            #endif
+        }
+    }
+}
+
 struct BookView: View {
     let lang: Language
     let book: DiaryBook
@@ -32,7 +47,8 @@ struct BookView: View {
                 }
             }
         }
-        .background { ZStack { Theme.linen; PaperTexture() }.ignoresSafeArea() }
+        .background { ZStack { book.paperStyle.desk; PaperTexture() }.ignoresSafeArea() }
+        .environment(\.diaryPaper, book.paperStyle)
         .foregroundStyle(Theme.ink).buttonStyle(.plain)
     }
 
@@ -47,19 +63,18 @@ struct BookView: View {
                 }.frame(minHeight: 44)
             }.accessibilityIdentifier("diary.library")
             Spacer(minLength: 1)
-            Button { action(.planner) } label: {
-                HStack(spacing: 4) {
-                    if !compact { Image(systemName: "calendar.badge.plus") }
-                    Text(lang("다음 약속", "次の予定"))
-                }
-                .padding(.horizontal, compact ? 8 : 11).frame(height: 35)
-                .foregroundStyle(Theme.teal).background(Theme.teal.opacity(0.09), in: Capsule())
-                .frame(minHeight: 44)
-            }.accessibilityIdentifier("diary.planner")
+            Button { action(.capture) } label: {
+                CaptureLabel(lang: lang)
+                    .padding(.horizontal, compact ? 9 : 13).frame(height: 39)
+                    .foregroundStyle(.white).background(Theme.coral, in: Capsule())
+                    .frame(minHeight: 44)
+            }
+            .accessibilityHint(lang("오늘 일기에 바로 추가", "今日の日記に追加"))
+            .accessibilityIdentifier("diary.capture")
             Button { action(.settings) } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 21))
                     .frame(width: 32, height: 44)
-            }.accessibilityLabel(lang("언어와 친구 설정", "言語とメンバー設定")).accessibilityIdentifier("diary.settings")
+            }.accessibilityLabel(lang("일기 설정", "日記の設定")).accessibilityIdentifier("diary.settings")
         }
         .font(.system(size: wide ? 16 : 14, weight: .semibold))
         .lineLimit(1).minimumScaleFactor(0.75)
@@ -73,9 +88,20 @@ struct BookView: View {
     private func bookTitle(wide: Bool) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(book.date.formatted(.verbatim("\(year: .defaultDigits).\(month: .twoDigits).\(day: .twoDigits)", locale: lang.locale, timeZone: .current, calendar: .init(identifier: .gregorian))))
-                    .font(.system(size: wide ? 15 : 12, weight: .bold, design: .monospaced))
-                    .tracking(0.6).foregroundStyle(Theme.binding)
+                HStack(spacing: 6) {
+                    if book.isSample {
+                        Text(lang("예시", "見本"))
+                            .font(.caption2.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(book.paperStyle.binding, in: Capsule())
+                    } else if Calendar.current.isDateInToday(book.calendarDate()) {
+                        Text(lang("오늘", "今日")).font(.caption.bold()).foregroundStyle(Theme.coral)
+                    }
+                    Text(book.calendarDate().formatted(.verbatim("\(year: .defaultDigits).\(month: .twoDigits).\(day: .twoDigits)", locale: lang.locale, timeZone: .current, calendar: .init(identifier: .gregorian))))
+                        .font(.system(size: wide ? 15 : 12, weight: .bold, design: .monospaced))
+                        .tracking(0.6).foregroundStyle(book.paperStyle.binding)
+                }
+                .lineLimit(1).minimumScaleFactor(0.8)
                 Text(book.title)
                     .font(.system(size: wide ? 32 : 25, weight: .heavy, design: .rounded))
                     .tracking(-0.9).lineLimit(2).minimumScaleFactor(0.75)
@@ -109,7 +135,7 @@ struct BookView: View {
             }
             Spacer(minLength: 12)
             ZStack {
-                if let pic = book.picks.first {
+                if let pic = book.picks.first ?? book.photos.first {
                     Button { action(.photo(pic.id)) } label: {
                         VStack(spacing: 10) {
                             (PhotoFiles.image(pic.source) ?? Image(systemName: "photo"))
@@ -122,7 +148,7 @@ struct BookView: View {
                         }
                         .frame(width: width * 0.7).padding(11).background(.white)
                         .overlay(alignment: .top) {
-                            Rectangle().fill(.orange.opacity(0.42)).frame(width: 113, height: 26)
+                            Rectangle().fill(book.paperStyle.tapeB.opacity(0.62)).frame(width: 113, height: 26)
                                 .rotationEffect(.degrees(5)).offset(y: -14)
                         }
                         .shadow(color: .black.opacity(0.15), radius: 6, y: 5)
@@ -142,8 +168,8 @@ struct BookView: View {
             Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(lang("한 사람 한 장", "ひとり一枚")).font(.headline)
-                    Text(lang("별표한 사진만 리캡에 담겨요", "星のついた写真で振り返ろう"))
+                    Text(lang("한 장으로 보는 하루", "一枚で振り返る一日")).font(.headline)
+                    Text(lang("사진을 네 장까지 골라보세요", "写真を4枚まで選べます"))
                         .font(.caption).foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -151,27 +177,24 @@ struct BookView: View {
             }
         }
         .padding(32).frame(maxHeight: .infinity)
-        .background { ZStack { Theme.paper; PaperTexture().opacity(0.42) } }
+        .background { ZStack { book.paperStyle.page; PaperTexture().opacity(0.42) } }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .padding(6).padding(.bottom, 4)
-        .background(Theme.binding, in: RoundedRectangle(cornerRadius: 11))
+        .background(book.paperStyle.binding, in: RoundedRectangle(cornerRadius: 11))
         .shadow(color: .black.opacity(0.13), radius: 8, y: 6)
     }
 
     private var controls: some View {
         HStack(spacing: 7) {
-            if book.plan != nil {
-                Button { action(.itinerary) } label: {
-                    Label(lang("약속 기록", "予定の記録"), systemImage: "calendar.badge.checkmark")
-                        .frame(minHeight: 44)
-                }.accessibilityIdentifier("diary.itinerary")
-            } else if book.isSample {
-                Button { action(.settings) } label: {
-                    Label(lang("예시 일기", "サンプル"), systemImage: "info.circle")
+            Button { action(.stationery) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "paintpalette")
+                    Text(lang("종이 바꾸기", "用紙を変える"))
                 }
-            } else {
-                Label(lang("이 기기에 저장", "この端末に保存"), systemImage: "checkmark.circle")
+                .padding(.horizontal, 10).frame(height: 36)
+                .background(.white.opacity(0.7), in: Capsule()).frame(minHeight: 44)
             }
+            .accessibilityIdentifier("diary.paper")
             Spacer(minLength: 4)
             if book.hours.count > 1 {
                 Button { action(.show(book.hours[max(0, position - 1)], 0)) } label: {
@@ -183,7 +206,7 @@ struct BookView: View {
                 }.disabled(position == book.hours.count - 1).opacity(position == book.hours.count - 1 ? 0.32 : 1)
                     .accessibilityLabel(lang("다음 시간", "次の時間"))
             } else {
-                Text(lang("사진 \(book.photos.count)장", "写真 \(book.photos.count)枚"))
+                Label(lang("사진 \(book.photos.count)장", "写真 \(book.photos.count)枚"), systemImage: "photo.on.rectangle")
             }
         }.font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
     }

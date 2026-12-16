@@ -1,6 +1,8 @@
 # aimasho
 
-친구와 함께한 하루를 시간대별 사진 일기로 기록하고, 각자 고른 대표 사진으로 리캡을 만드는 SwiftUI 앱입니다. 한국어와 일본어를 지원하며 일기와 사진은 기기에 저장됩니다.
+외출 중 찍은 사진이 시간순으로 붙는 한·일 사진 다이어리입니다. 혼자 한 컷으로 시작하고, 달력에서 외출을 다시 열거나 사진과 스티커를 한 장의 리캡으로 저장합니다.
+
+[핵심 사용자와 전체 화면 흐름](./docs/diary-product.md) · [사용법과 개발 가이드](./docs/apple-native.md)
 
 ## SwiftUI 앱 실행
 
@@ -13,11 +15,9 @@
 
 Mac에서는 저장소 루트에서 `swift run Aimasho`로 실행하거나 `swift test`로 단위 테스트를 실행할 수 있습니다. iOS 화면 테스트는 Xcode에서 `Aimasho` 스킴과 시뮬레이터를 선택하고 ⌘U를 누릅니다.
 
-[앱 사용법과 개발 가이드](./docs/apple-native.md)에서 사진 일기 만들기, 리캡 저장, 약속 관리와 프로젝트 설정을 확인할 수 있습니다.
-
 ## Firebase 백엔드
 
-[Cloud Functions](./functions/src/index.ts)에서 약속, 투표, 장소 추천, 정산, 알림, 모임별 글을 처리합니다. [Firebase 설정](./firebase.json)과 [Firestore 규칙 및 인덱스](./firebase/)를 함께 관리합니다. 현재 Swift 앱은 로컬 저장 방식이며 이 서버와 동기화하지 않습니다.
+기존 [Cloud Functions](./functions/src/index.ts), [Firebase 설정](./firebase.json), [Firestore 규칙 및 인덱스](./firebase/)를 보존했습니다. 사진 다이어리는 기기에서 작동하며 이 서버에 일기나 사진을 보내지 않습니다. 백엔드 명세는 별도로 관리합니다.
 
 Node.js 22에서 저장소 루트와 Functions의 의존성을 각각 설치하고 검사합니다.
 

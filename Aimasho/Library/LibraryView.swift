@@ -7,43 +7,54 @@ struct LibraryView: View {
     let open: (UUID) -> Void
     let create: (String, Date, [Int]) -> Void
     let delete: (UUID) -> Void
+    let capture: () -> Void
+    let edit: (UUID, String, Date) -> Bool
 
     @Environment(\.dismiss) private var dismiss
+    @State private var calendarVisible = false
+    @State private var month = Date()
+    @State private var day: Date?
     @State private var friend = 0
-    @State private var creating = false
+    @State private var query = ""
+    @State private var showingEditor = false
+    @State private var editing: DiaryBook?
     @State private var removal: DiaryBook?
 
-    private var visibleBooks: [DiaryBook] {
-        books.filter { friend == 0 || $0.people.contains(friend) }
-            .sorted { $0.date > $1.date }
+    private var filtering: Bool {
+        friend != 0 || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
+        let index = LibraryIndex(books: books, month: calendarVisible ? month : nil,
+                                 day: day, query: query, friend: friend)
         NavigationStack {
             VStack(spacing: 0) {
-                if !books.isEmpty { filters }
-                if visibleBooks.isEmpty {
-                    emptyState
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(visibleBooks) { book in
-                                row(book)
-                                Divider()
-                            }
+                filters
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        if calendarVisible {
+                            LibraryCalendar(lang: lang, index: index, month: $month, selected: $day)
                         }
-                        .padding(.horizontal, 20)
+                        if index.books.isEmpty {
+                            if index.samples.isEmpty || !filtering {
+                                emptyState
+                            }
+                        } else {
+                            shelf(index.books, title: shelfTitle)
+                        }
+                        if !index.samples.isEmpty {
+                            shelf(index.samples, title: lang("예시 일기", "サンプル日記"))
+                        }
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .frame(maxWidth: 680).frame(maxWidth: .infinity)
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom, spacing: 0) { actions }
             }
-            .safeAreaInset(edge: .bottom) {
-                LibraryAction(label: lang("새 사진 일기", "新しい写真日記"), icon: "plus") {
-                    creating = true
-                }
-                .accessibilityIdentifier("library.new")
-            }
-            .background(Theme.paper)
-            .navigationTitle(lang("우리의 사진첩", "みんなのアルバム"))
+            .background { ZStack { Theme.paper; PaperTexture().opacity(0.48) }.ignoresSafeArea() }
+            .foregroundStyle(Theme.ink)
+            .navigationTitle(lang("사진첩", "アルバム"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -54,20 +65,40 @@ struct LibraryView: View {
                     }
                     .accessibilityIdentifier("library.close")
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        if !calendarVisible {
+                            month = books.first { $0.id == activeID && !$0.isSample }?.calendarDate() ?? .now
+                        }
+                        day = nil
+                        calendarVisible.toggle()
+                    } label: {
+                        Label(calendarVisible ? lang("전체 일기", "すべての日記") : lang("달력", "カレンダー"),
+                              systemImage: calendarVisible ? "square.grid.2x2" : "calendar")
+                    }
+                    .accessibilityIdentifier("library.calendar")
+                }
             }
-            .navigationDestination(isPresented: $creating) {
-                NewDiaryView(lang: lang, friend: friend, create: create)
+            .navigationDestination(isPresented: $showingEditor) {
+                LibraryEditor(lang: lang, book: editing, day: day, create: create) { id, title, newDate in
+                    guard edit(id, title, newDate) else { return false }
+                    if calendarVisible {
+                        month = newDate
+                        day = newDate
+                    }
+                    query = ""
+                    return true
+                }
             }
             .alert(lang("일기를 삭제할까요?", "日記を削除しますか？"), isPresented: Binding(
-                get: { removal != nil },
-                set: { if !$0 { removal = nil } }
+                get: { removal != nil }, set: { if !$0 { removal = nil } }
             ), presenting: removal) { book in
                 Button(lang("삭제", "削除"), role: .destructive) { delete(book.id) }
                 Button(lang("취소", "キャンセル"), role: .cancel) {}
             } message: { book in
                 Text(lang(
-                    "‘\(book.title)’의 사진과 메모가 이 앱에서 사라져요. 원본 사진은 기기에 남아요.",
-                    "「\(book.japanese ?? book.title)」の写真とメモをアプリから削除します。端末の元の写真は残ります。"
+                    "‘\(book.title)’의 사진과 메모를 복구할 수 없어요. 앱에서만 찍은 사진은 먼저 저장해 주세요.",
+                    "「\(book.title)」の写真とメモは復元できません。アプリで撮った写真は先に保存してください。"
                 ))
             }
         }
@@ -76,250 +107,218 @@ struct LibraryView: View {
     }
 
     private var filters: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
             HStack(spacing: 8) {
-                ForEach(0..<4, id: \.self) { id in
-                    Button { friend = id } label: {
-                        HStack(spacing: 5) {
-                            if id > 0 {
-                                AvatarView(person: id, size: 24).accessibilityHidden(true)
-                            }
-                            Text(id == 0 ? lang("전체", "すべて") : lang.name(id))
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 38)
-                        .foregroundStyle(friend == id ? Color.white : Theme.ink)
-                        .background(friend == id ? Theme.teal : Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.ink.opacity(0.1)))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
+                TextField(lang("제목, 장면, 한마디 검색", "タイトル・シーン・ひと言を検索"), text: $query)
+                    .textFieldStyle(.plain).accessibilityIdentifier("library.search")
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
+                            .frame(width: 36, height: 44)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(friend == id ? .isSelected : [])
-                    .accessibilityIdentifier("library.filter.\(id)")
+                    .accessibilityLabel(lang("검색어 지우기", "検索をクリア"))
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            .padding(.leading, 14).padding(.trailing, 6)
+            .frame(minHeight: 44)
+            .background(Theme.ink.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+            Menu {
+                ForEach(0..<4, id: \.self) { id in
+                    Button { friend = id } label: {
+                        let name = id == 0 ? lang("모든 사람", "すべて") : lang.name(id)
+                        if friend == id { Label(name, systemImage: "checkmark") }
+                        else { Text(name) }
+                    }
+                    .accessibilityIdentifier("library.filter.\(id)")
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    if friend == 0 { Image(systemName: "person.2") }
+                    else { Text(lang.name(friend)).lineLimit(1).frame(maxWidth: 72) }
+                    Image(systemName: "chevron.down").font(.caption2.bold())
+                }
+                .padding(.horizontal, 11).frame(minHeight: 44)
+                .foregroundStyle(Theme.teal)
+                .background(Theme.linen, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(lang("함께한 사람", "一緒にいた人"))
+            .accessibilityValue(friend == 0 ? lang("전체", "すべて") : lang.name(friend))
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Theme.paper)
+    }
+
+    private var shelfTitle: String {
+        if let day { return day.formatted(.dateTime.month().day().weekday().locale(lang.locale)) }
+        if calendarVisible { return month.formatted(.dateTime.year().month(.wide).locale(lang.locale)) }
+        return filtering ? lang("검색 결과", "検索結果") : lang("내 일기", "わたしの日記")
+    }
+
+    private func shelf(_ items: [DiaryBook], title: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title).font(.headline)
+                Text("\(items.count)").font(.subheadline.monospacedDigit().bold()).foregroundStyle(Theme.muted)
+                Spacer()
+                if day != nil {
+                    Button(lang("한 달 전체", "月全体")) { day = nil }
+                        .buttonStyle(.plain).foregroundStyle(Theme.teal).font(.subheadline.bold())
+                }
+            }
+            .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 134), spacing: 14, alignment: .top)],
+                      alignment: .leading, spacing: 18) {
+                ForEach(items) { book in
+                    LibraryBookCard(lang: lang, book: book, active: activeID == book.id) {
+                        open(book.id)
+                    } edit: {
+                        editing = book
+                        showingEditor = true
+                    } delete: {
+                        removal = book
+                    }
+                }
+            }
+        }
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label(
-                books.isEmpty
-                    ? lang("첫 일기를 남겨보세요", "最初の日記をつけよう")
-                    : lang("함께 쓴 일기가 없어요", "一緒に書いた日記はまだありません"),
-                systemImage: "photo.on.rectangle.angled"
-            )
-        } description: {
-            Text(lang("제목과 함께한 친구를 골라 시작해요.", "タイトルと友だちを選んで始めましょう。"))
-        } actions: {
-            if friend != 0 {
-                Button(lang("전체 보기", "すべて見る")) { friend = 0 }
+        VStack(spacing: 9) {
+            StickerImage(kind: filtering ? "flower" : "camera")
+                .frame(width: 60, height: 60).rotationEffect(.degrees(-8))
+                .accessibilityHidden(true)
+            if filtering {
+                Text(lang("일기를 찾지 못했어요", "日記が見つかりません")).font(.headline)
+                Button(lang("필터 지우기", "絞り込みを解除")) { query = ""; friend = 0 }
+                    .buttonStyle(.plain).foregroundStyle(Theme.teal)
+            } else if let day {
+                let label = day.formatted(.dateTime.month().day().locale(lang.locale))
+                Text(lang("\(label)에 남긴 일기가 없어요", "\(label)の日記はまだありません"))
+                    .font(.headline)
+                Button(lang("이 날짜로 새 일기", "この日の日記を書く"), action: startBook)
+                    .buttonStyle(.plain).foregroundStyle(Theme.teal)
+            } else {
+                Text(calendarVisible ? lang("이달은 아직 빈 페이지예요", "この月の日記はまだありません")
+                     : lang("첫 페이지를 채워 볼까요?", "最初のページを飾ろう"))
+                    .font(.headline)
+                Text(lang("새 일기에서 날짜를 고르면 지난날도 기록할 수 있어요.",
+                          "新しい日記で日付を選ぶと、過去の一日も残せます。"))
+                    .font(.subheadline).foregroundStyle(Theme.muted)
             }
         }
+        .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 14)
     }
 
-    private func row(_ book: DiaryBook) -> some View {
-        HStack(spacing: 0) {
-            Button { open(book.id) } label: {
-                HStack(spacing: 15) {
-                    LibraryCover(source: (book.picks.first ?? book.photos.first)?.source)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(lang(book.title, book.japanese ?? book.title))
-                            .font(.headline)
-                            .foregroundStyle(Theme.ink)
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(2)
-                        Text("\(stamp(book.date)) · \(book.photos.count)\(lang("장", "枚"))")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(Theme.muted)
-                        HStack(spacing: 8) {
-                            HStack(spacing: -4) {
-                                ForEach(book.people, id: \.self) { person in
-                                    AvatarView(person: person, size: 21)
-                                        .overlay(Circle().stroke(Theme.paper, lineWidth: 1))
-                                }
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(book.people.map { lang.name($0) }.joined(separator: ", "))
-                            if book.isSample {
-                                Text(lang("예시", "サンプル"))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Theme.teal)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Theme.teal.opacity(0.09), in: Capsule())
+    private func startBook() {
+        editing = nil
+        showingEditor = true
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            Button(action: startBook) {
+                Label(lang("새 일기", "新しい日記"), systemImage: "plus").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(ActionPill(tint: Theme.teal))
+            .accessibilityIdentifier("library.new")
+            #if os(iOS)
+            Button(action: capture) {
+                Label(lang("오늘 찍기", "今日を撮る"), systemImage: "camera.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(ActionPill())
+            .accessibilityIdentifier("library.capture")
+            #endif
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Theme.paper)
+    }
+}
+
+private struct LibraryBookCard: View {
+    let lang: Language
+    let book: DiaryBook
+    let active: Bool
+    let open: () -> Void
+    let edit: () -> Void
+    let delete: () -> Void
+
+    private var stamp: String {
+        book.calendarDate().formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).locale(lang.locale))
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 7) {
+                    LibraryThumbnail(source: book.libraryCover)
+                        .aspectRatio(1.23, contentMode: .fit)
+                        .overlay(alignment: .bottomLeading) { count }
+                        .overlay(alignment: .bottomTrailing) {
+                            if let sticker = book.scenes.keys.sorted().lazy.compactMap({ book.scenes[$0]?.stickers.first }).first {
+                                StickerImage(kind: sticker.kind).frame(width: 38, height: 38)
+                                    .rotationEffect(.degrees(9)).offset(x: 4, y: 6)
+                                    .accessibilityHidden(true)
                             }
                         }
-                    }
-                    Spacer(minLength: 0)
-                    if book.id == activeID {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Theme.teal)
-                            .accessibilityHidden(true)
-                    }
+                    Text(book.title)
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .lineLimit(2).multilineTextAlignment(.leading).padding(.horizontal, 3)
+                    Text(stamp).font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.75)
+                        .padding(.horizontal, 3)
                 }
-                .padding(.vertical, 15)
+                .padding(7).padding(.bottom, 4)
+                .background {
+                    RoundedRectangle(cornerRadius: 5).fill(book.paperStyle.page)
+                        .shadow(color: Theme.ink.opacity(0.12), radius: 3, y: 2)
+                }
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? book.paperStyle.binding : Theme.ink.opacity(0.11),
+                                                                 lineWidth: active ? 1.5 : 0.7))
+                .overlay(alignment: .top) {
+                    Tape(left: !active)
+                        .environment(\.diaryPaper, book.paperStyle)
+                        .frame(width: 58, height: 14).offset(y: -6)
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(book.id == activeID ? .isSelected : [])
+            .accessibilityLabel("\(book.title), \(stamp), " + lang("사진 \(book.photos.count)장", "写真\(book.photos.count)枚"))
+            .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityIdentifier("library.book.\(book.id)")
 
             Menu {
-                Button(role: .destructive) { removal = book } label: {
-                    Label(lang("일기 삭제", "日記を削除"), systemImage: "trash")
+                if !book.isSample {
+                    Button(action: edit) {
+                        Label(lang("제목과 날짜 수정", "タイトルと日付を編集"), systemImage: "pencil")
+                    }.accessibilityIdentifier("library.edit")
                 }
+                Button(role: .destructive, action: delete) {
+                    Label(lang("일기 삭제", "日記を削除"), systemImage: "trash")
+                }.accessibilityIdentifier("library.delete")
             } label: {
-                Image(systemName: "ellipsis")
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 44, height: 44)
+                Image(systemName: "ellipsis").font(.footnote.bold())
+                    .foregroundStyle(Theme.ink).frame(width: 30, height: 30)
+                    .background(Theme.paper, in: Circle()).frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel(lang("\(book.title) 더보기", "「\(book.japanese ?? book.title)」のメニュー"))
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(4)
+            .accessibilityLabel(lang("\(book.title) 더보기", "「\(book.title)」のメニュー"))
         }
+        .padding(.top, 5)
     }
 
-    private func stamp(_ date: Date) -> String {
-        date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).locale(lang.locale))
-    }
-}
-
-private struct LibraryCover: View {
-    let source: String?
-
-    var body: some View {
-        Color.clear
-            .frame(width: 74, height: 61)
-            .overlay {
-                if let source, let image = PhotoFiles.image(source) {
-                    image.resizable().scaledToFill()
-                } else {
-                    Theme.teal.opacity(0.08)
-                    Image(systemName: "camera").foregroundStyle(Theme.teal)
-                }
-            }
-            .clipped()
-            .padding(4)
-            .padding(.bottom, 4)
-            .background(.white)
-            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-            .rotationEffect(.degrees(-3))
-            .accessibilityHidden(true)
-    }
-}
-
-private struct NewDiaryView: View {
-    let lang: Language
-    let create: (String, Date, [Int]) -> Void
-    @State private var title = ""
-    @State private var date = Date()
-    @State private var people: Set<Int>
-
-    init(lang: Language, friend: Int, create: @escaping (String, Date, [Int]) -> Void) {
-        self.lang = lang
-        self.create = create
-        _people = State(initialValue: friend == 0 ? [0, 1, 2] : [0, friend])
-    }
-
-    private var cleanTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 9) {
-                    Text(lang("일기 제목", "日記のタイトル")).font(.headline)
-                    TextField(lang("예) 방과 후 동네 산책", "例）放課後のさんぽ"), text: $title)
-                        .textFieldStyle(.plain)
-                        .padding(14)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.ink.opacity(0.12)))
-                        .onChange(of: title) { _, value in
-                            if value.count > 40 { title = String(value.prefix(40)) }
-                        }
-                        .accessibilityLabel(lang("일기 제목", "日記のタイトル"))
-                        .accessibilityIdentifier("library.title")
-                }
-                DatePicker(lang("함께한 날", "会った日"), selection: $date, displayedComponents: .date)
-                    .font(.headline)
-                    .datePickerStyle(.compact)
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(lang("누구랑 만났나요?", "誰と会った？")).font(.headline)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10)], spacing: 10) {
-                        ForEach(0..<4, id: \.self) { person in
-                            memberButton(person)
-                        }
-                    }
-                    Text(lang("나를 포함해 2~4명이 함께 써요.", "自分を含めて2〜4人で書けます。"))
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.muted)
-                }
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(20)
+    private var count: some View {
+        HStack(spacing: 4) {
+            Image(systemName: active ? "book.fill" : "photo")
+            Text("\(book.photos.count)")
         }
-        .safeAreaInset(edge: .bottom) {
-            LibraryAction(label: lang("일기 만들기", "日記を作る"), icon: "book.closed") {
-                create(cleanTitle, date, people.sorted())
-            }
-            .disabled(cleanTitle.isEmpty || people.count < 2)
-            .accessibilityIdentifier("library.create")
-        }
-        .background(Theme.paper)
-        .navigationTitle(lang("새 사진 일기", "新しい写真日記"))
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-    }
-
-    private func memberButton(_ id: Int) -> some View {
-        let selected = people.contains(id)
-        return Button {
-            if selected { people.remove(id) } else { people.insert(id) }
-        } label: {
-            HStack(spacing: 8) {
-                AvatarView(person: id, size: 30).accessibilityHidden(true)
-                Text(lang.name(id)).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 0)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.caption.bold())
-                        .foregroundStyle(Theme.teal)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .padding(.horizontal, 12)
-            .background(selected ? Theme.teal.opacity(0.09) : Color.white, in: RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).stroke(selected ? Theme.teal : Theme.ink.opacity(0.12)))
-        }
-        .buttonStyle(.plain)
-        .disabled(id == 0)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("library.member.\(id)")
-    }
-}
-
-private struct LibraryAction: View {
-    let label: String
-    let icon: String
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Label(label, systemImage: icon)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(ActionPill())
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Theme.paper)
+        .font(.caption.weight(.bold)).foregroundStyle(.white)
+        .padding(.horizontal, 7).padding(.vertical, 4)
+        .background(.black.opacity(0.55), in: Capsule()).padding(6)
     }
 }

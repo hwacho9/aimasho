@@ -16,6 +16,15 @@ struct PreparedPhoto: Sendable {
 }
 
 enum PhotoFiles {
+    private enum Resolution: Int, CaseIterable {
+        case full = 1800
+        case preview = 420
+
+        func key(_ source: String) -> NSString {
+            "\(rawValue):\(source)" as NSString
+        }
+    }
+
     private static let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
         cache.totalCostLimit = 48 * 1024 * 1024
@@ -34,14 +43,30 @@ enum PhotoFiles {
     }
 
     static func image(_ source: String) -> Image? {
-        if let cached = cache.object(forKey: source as NSString) {
+        image(source, size: .full)
+    }
+
+    /// Calendar cells and album covers should not decode a full diary spread.
+    static func preview(_ source: String) -> Image? {
+        image(source, size: .preview)
+    }
+
+    private static func image(_ source: String, size: Resolution) -> Image? {
+        let key = size.key(source)
+        if let cached = cache.object(forKey: key) {
             return Image(decorative: cached, scale: 1)
         }
         guard let url = importedFile(source) ?? Resources.url(source, "jpg"),
               let file = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = thumbnail(from: file, size: 1800) else { return nil }
-        cache.setObject(image, forKey: source as NSString, cost: image.bytesPerRow * image.height)
+              let image = thumbnail(from: file, size: size.rawValue) else { return nil }
+        cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
         return Image(decorative: image, scale: 1)
+    }
+
+    /// Return only the normalized JPEG kept by this app, never an arbitrary file URL.
+    static func storedJPEG(_ source: String) throws -> Data {
+        guard let url = importedFile(source) else { throw CocoaError(.fileReadNoSuchFile) }
+        return try Data(contentsOf: url)
     }
 
     static func write(_ photo: PreparedPhoto) throws -> String {
@@ -54,13 +79,13 @@ enum PhotoFiles {
 
     static func remove(_ source: String) {
         guard let url = importedFile(source) else { return }
-        cache.removeObject(forKey: source as NSString)
+        for size in Resolution.allCases { cache.removeObject(forKey: size.key(source)) }
         try? FileManager.default.removeItem(at: url)
     }
 
     static func prepare(_ data: Data) throws -> PreparedPhoto {
         guard let file = CGImageSourceCreateWithData(data as CFData, nil),
-              let photo = thumbnail(from: file, size: 1800),
+              let photo = thumbnail(from: file, size: Resolution.full.rawValue),
               let preview = thumbnail(from: file, size: 180) else {
             throw CocoaError(.fileReadCorruptFile)
         }

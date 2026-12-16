@@ -8,53 +8,48 @@ struct RecapView: View {
     let lang: Language
     let book: DiaryBook
     let onPick: (UUID) -> Void
-    let onNext: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var selection: StorySelection
     @State private var frame = PrintRecipe.Frame.paper
+    @State private var includeTitle = false
+    @State private var includeNote = false
+
+    init(lang: Language, book: DiaryBook, onPick: @escaping (UUID) -> Void) {
+        self.lang = lang
+        self.book = book
+        self.onPick = onPick
+        _selection = State(initialValue: StorySelection(book: book))
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    if Set(book.picks.map(\.person)).count >= 2 {
-                        PrintPanel(lang: lang, recipe: .recap(book: book, frame: frame), height: 260) {
-                            Text(lang("한 사람당 대표 사진 한 장씩. 별표를 옮겨도 다른 사진은 일기에 남아요.",
-                                      "一人一枚。星を移しても、ほかの写真は日記に残ります。"))
-                                .font(.subheadline).foregroundStyle(Theme.muted)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            picks
-                            Picker(lang("프레임", "フレーム"), selection: $frame) {
-                                Text(lang("종이", "ペーパー")).tag(PrintRecipe.Frame.paper)
-                                Text(lang("필름", "フィルム")).tag(PrintRecipe.Frame.film)
-                            }
-                            .pickerStyle(.segmented)
-                            .accessibilityIdentifier("recap.frame")
+            Group {
+                if book.photos.isEmpty {
+                    ContentUnavailableView(lang("사진 한 장으로 시작해요", "写真一枚から作れます"),
+                                           systemImage: "photo.badge.plus")
+                } else {
+                    let chosen = selection.pictures(in: book)
+                    let lastHour = chosen.last.map { $0.minute / 60 }
+                    let recipe = PrintRecipe.recap(book: book, frame: frame, selection: selection,
+                                                   includeTitle: includeTitle, includeNote: includeNote)
+                    PrintPanel(lang: lang, recipe: recipe, height: 328) {
+                        Picker(lang("프레임", "フレーム"), selection: $frame) {
+                            Text(lang("피크닉", "ピクニック")).tag(PrintRecipe.Frame.paper)
+                            Text(lang("필름", "フィルム")).tag(PrintRecipe.Frame.film)
+                            Text(lang("민트 모눈", "ミント方眼")).tag(PrintRecipe.Frame.grid)
                         }
-                    } else {
-                        ContentUnavailableView {
-                            Label(lang("친구의 한 장을 기다려요", "友だちの一枚を待っています"),
-                                  systemImage: "photo.on.rectangle.angled")
-                        } description: {
-                            Text(lang("두 명 이상이 사진을 올리면 리캡을 만들 수 있어요. 그전에도 일기를 쓰고 한 페이지씩 저장할 수 있어요.",
-                                      "2人分の写真がそろうとカードが作れます。その前でも日記を書いたり、ページごとに保存できます。"))
-                        }
-                        picks
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("recap.frame")
+                        photoPicker(chosen)
+                        PrintPrivacy(lang: lang, isPage: false,
+                                     note: lastHour.flatMap { book.scene(at: $0).notes.last },
+                                     includeTitle: $includeTitle, includeNote: $includeNote)
                     }
-
-                    Button(action: onNext) {
-                        Label(lang("이 멤버로 다음 약속 잡기", "このメンバーで次の予定を立てる"),
-                              systemImage: "calendar.badge.plus")
-                            .font(.subheadline.bold()).foregroundStyle(Theme.teal)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("recap.next")
                 }
-                .padding(20).frame(maxWidth: 540).frame(maxWidth: .infinity)
             }
             .background(Theme.paper)
-            .navigationTitle(lang("우리의 한 장", "みんなの一枚"))
+            .navigationTitle(lang("오늘의 한 장", "一日のまとめ"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -67,60 +62,89 @@ struct RecapView: View {
         .diarySheet()
     }
 
-    private var picks: some View {
-        VStack(spacing: 10) {
-            ForEach(book.people, id: \.self) { person in
-                let photos = book.photos.filter { $0.person == person }
-                if !photos.isEmpty {
-                    HStack(spacing: 10) {
-                        VStack(spacing: 2) {
-                            AvatarView(person: person, size: 28)
-                            Text(lang.name(person)).font(.caption.bold())
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                        }.frame(width: 48)
-                        ScrollView(.horizontal) {
-                            LazyHStack(spacing: 8) {
-                                ForEach(photos, id: \.id) { photo in
-                                    Button { onPick(photo.id) } label: {
-                                        pickTile(photo)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("\(lang.name(person)) \(photo.time)")
-                                    .accessibilityHint(lang("대표 사진으로 선택", "代表写真にする"))
-                                    .accessibilityAddTraits(photo.isPick ? .isSelected : [])
-                                    .accessibilityIdentifier("recap.pick.\(photo.id)")
+    private func photoPicker(_ chosen: [DiaryPhoto]) -> some View {
+        let full = chosen.count == StorySelection.limit
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(lang("시간순으로 담기", "時間順に並べる")).font(.headline)
+                Spacer(minLength: 2)
+                if book.photos.count >= 3 {
+                    Button {
+                        selection.chooseThreeMoments(in: book)
+                        includeNote = false
+                    } label: {
+                        Label(lang("외출 세 컷", "おでかけ3枚"), systemImage: "sparkles")
+                            .font(.caption.bold()).padding(.horizontal, 9).frame(height: 31)
+                            .background(Theme.linen, in: Capsule()).frame(minHeight: 44)
+                    }
+                    .accessibilityHint(lang("첫 장과 중간 시각에 가까운 장, 마지막 장을 골라요", "最初・中間に近い時刻・最後の写真を選びます"))
+                    .accessibilityIdentifier("recap.three")
+                    .buttonStyle(.plain).foregroundStyle(Theme.teal)
+                }
+                Text("\(chosen.count) / \(StorySelection.limit)")
+                    .accessibilityIdentifier("recap.count")
+                    .font(.subheadline.bold().monospacedDigit()).foregroundStyle(Theme.teal)
+            }
+            Text(full && book.photos.count > chosen.count
+                 ? lang("사진을 바꾸려면 선택한 사진을 먼저 눌러 빼세요.", "入れ替えるには、選んだ写真をタップして外します。")
+                 : lang("사진을 1~4장 골라요. 별표는 일기에 남아요.", "写真を1〜4枚選べます。星は日記に残ります。"))
+                .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 10) {
+                    ForEach(book.photos.sorted { $0.minute < $1.minute }) { photo in
+                        let index = chosen.firstIndex { $0.id == photo.id }
+                        VStack(spacing: 0) {
+                            Button {
+                                selection.toggle(photo.id)
+                                if chosen.last?.id != selection.pictures(in: book).last?.id {
+                                    includeNote = false
                                 }
+                            } label: {
+                                pickTile(photo, index: index)
                             }
+                            .buttonStyle(.plain)
+                            .disabled(full && index == nil)
+                            .accessibilityLabel(lang("사진", "写真") + " " + photo.time)
+                            .accessibilityAddTraits(index == nil ? [] : .isSelected)
+                            .accessibilityIdentifier("recap.pick.\(photo.id)")
+                            Button { onPick(photo.id) } label: {
+                                HStack(spacing: 5) {
+                                    Text(verbatim: photo.time)
+                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    Image(systemName: photo.isPick ? "star.fill" : "star")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(photo.isPick ? Theme.coral : Theme.muted)
+                                }.frame(width: 80, height: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(photo.time + (photo.isPick
+                                ? lang(" 즐겨찾기 해제", " お気に入りから外す") : lang(" 즐겨찾기 추가", " お気に入りに追加")))
+                            .accessibilityIdentifier("recap.star.\(photo.id)")
                         }
-                        .frame(height: 58)
-                        .scrollIndicators(.hidden)
                     }
                 }
             }
+            .scrollIndicators(.hidden)
         }
     }
 
-    private func pickTile(_ photo: DiaryPhoto) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 9)
+    private func pickTile(_ photo: DiaryPhoto, index: Int?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
         return Group {
-            if let image = PhotoFiles.image(photo.source) {
+            if let image = PhotoFiles.preview(photo.source) {
                 image.resizable().scaledToFill()
             } else {
                 Image(systemName: "exclamationmark.triangle")
             }
         }
-        .frame(width: 56, height: 56)
+        .frame(width: 80, height: 80)
         .clipShape(shape)
-        .overlay {
-            if photo.isPick {
-                shape.strokeBorder(Theme.coral, lineWidth: 3)
-            }
-        }
         .overlay(alignment: .topTrailing) {
-            if photo.isPick {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 12)).foregroundStyle(Color.orange)
-                    .padding(4).background(.white, in: Circle()).padding(4)
+            if let index {
+                shape.strokeBorder(Theme.coral, lineWidth: 3)
+                Text(verbatim: "\(index + 1)").font(.caption.bold())
+                    .foregroundStyle(.white).frame(width: 22, height: 22)
+                    .background(Theme.coral, in: Circle()).padding(5)
             }
         }
     }
@@ -132,23 +156,22 @@ struct PageExportView: View {
     let hour: Int
     let photos: [DiaryPhoto]
     @Environment(\.dismiss) private var dismiss
+    @State private var includeTitle = false
+    @State private var includeNote = false
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            Group {
                 if photos.isEmpty {
-                    ContentUnavailableView(
-                        lang("사진을 먼저 추가해 주세요", "まず写真を追加してください"),
-                        systemImage: "photo.badge.plus"
-                    )
+                    ContentUnavailableView(lang("사진을 먼저 추가해 주세요", "まず写真を追加してください"),
+                                           systemImage: "photo.badge.plus")
                 } else {
-                    PrintPanel(lang: lang, recipe: .page(lang: lang, book: book, hour: hour, photos: photos),
-                               height: 408) {
-                        Text(lang("지금 펼친 사진과 스티커, 마지막 한마디가 담겨요.",
-                                  "今のページの写真とシール、最後のひと言が入ります。"))
-                            .font(.subheadline).foregroundStyle(Theme.muted)
+                    let recipe = PrintRecipe.page(lang: lang, book: book, hour: hour, photos: photos,
+                                                  includeTitle: includeTitle, includeNote: includeNote)
+                    PrintPanel(lang: lang, recipe: recipe, height: 408) {
+                        PrintPrivacy(lang: lang, isPage: true, note: book.scene(at: hour).notes.last,
+                                     includeTitle: $includeTitle, includeNote: $includeNote)
                     }
-                    .padding(20).frame(maxWidth: 540).frame(maxWidth: .infinity)
                 }
             }
             .background(Theme.paper)
@@ -166,6 +189,36 @@ struct PageExportView: View {
     }
 }
 
+private struct PrintPrivacy: View {
+    let lang: Language
+    let isPage: Bool
+    let note: DiaryNote?
+    @Binding var includeTitle: Bool
+    @Binding var includeNote: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isPage ? lang("일기와 장면 제목 넣기", "日記と場面のタイトルを入れる")
+                          : lang("일기 제목 넣기", "日記のタイトルを入れる"), isOn: $includeTitle)
+                .accessibilityIdentifier("print.title")
+            if let note, !note.body.isEmpty {
+                Toggle(isOn: $includeNote) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(isPage ? lang("마지막 한마디 넣기", "最後のひと言を入れる")
+                                    : lang("마지막 사진 시간대의 한마디 넣기", "最後の写真の時間帯のひと言を入れる"))
+                        Text(verbatim: note.body).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                    }
+                }
+                .accessibilityIdentifier("print.note")
+            }
+            Text(lang("날짜와 시각은 항상 표시돼요. 작성자 이름은 표시하지 않아요.",
+                      "日付と時刻は常に表示されます。投稿者名は表示しません。"))
+                .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline).toggleStyle(.switch).tint(Theme.teal)
+    }
+}
+
 private struct PrintPanel<Choices: View>: View {
     let lang: Language
     let recipe: PrintRecipe
@@ -176,35 +229,49 @@ private struct PrintPanel<Choices: View>: View {
     @State private var output: PrintedPNG?
 
     var body: some View {
-        VStack(spacing: 16) {
+        ScrollView {
+            VStack(spacing: 16) {
+                Group {
+                    if recipe.times.isEmpty {
+                        Label(lang("사진을 1~4장 골라 주세요", "写真を1〜4枚選んでください"), systemImage: "photo")
+                    } else if completed != recipe {
+                        ProgressView()
+                    } else if let output {
+                        Image(decorative: output.image, scale: 3)
+                            .resizable().scaledToFit()
+                            .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                            .accessibilityLabel(lang("저장할 이미지", "保存する画像"))
+                    } else {
+                        Label(lang("이미지를 만들 수 없어요. 사진을 확인해 주세요.",
+                                   "画像を作れませんでした。写真を確認してください。"),
+                              systemImage: "exclamationmark.triangle")
+                            .font(.subheadline)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity).frame(height: height)
+                .background(Theme.linen, in: RoundedRectangle(cornerRadius: 16))
+                choices
+            }
+            .padding(18).frame(maxWidth: 540).frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
-                if completed != recipe {
-                    ProgressView()
-                } else if let output {
-                    Image(decorative: output.image, scale: 3)
-                        .resizable().scaledToFit()
-                        .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
-                        .accessibilityLabel(lang("저장할 이미지", "保存する画像"))
+                if completed == recipe, let output {
+                    SaveOrShare(lang: lang, output: output)
                 } else {
-                    Label(lang("이미지를 만들 수 없어요. 사진을 확인해 주세요.",
-                               "画像を作れませんでした。写真を確認してください。"),
-                          systemImage: "exclamationmark.triangle")
-                        .font(.subheadline)
+                    Color.clear.frame(height: 44)
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity).frame(height: height)
-            .background(Theme.linen, in: RoundedRectangle(cornerRadius: 16))
-
-            choices
-
-            if completed == recipe, let output {
-                SaveOrShare(lang: lang, output: output)
-            }
+            .padding(.horizontal, 18).padding(.vertical, 10)
+            .frame(maxWidth: 540).frame(maxWidth: .infinity)
+            .background(Theme.paper)
         }
+        .foregroundStyle(Theme.ink)
         .task(id: recipe) {
+            let image = await recipe.render()
             guard !Task.isCancelled else { return }
-            output = recipe.render()
+            output = image
             completed = recipe
         }
     }

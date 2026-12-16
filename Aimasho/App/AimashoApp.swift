@@ -15,7 +15,7 @@ struct AimashoApp: App {
 }
 
 private enum Panel: String, Identifiable {
-    case library, add, note, photo, export, recap, planner, itinerary, settings
+    case library, add, today, note, photo, export, recap, stationery, settings
     var id: String { rawValue }
 }
 
@@ -23,13 +23,20 @@ private struct SaveWarning: ViewModifier {
     let lang: Language
     @ObservedObject var store: DiaryStore
     var active: Bool
+    var retry: (() -> Void)? = nil
+    var cancel: (() -> Void)? = nil
 
     func body(content: Content) -> some View {
         content.alert(lang("저장하지 못했어요", "保存できませんでした"), isPresented: Binding(
             get: { active && store.savingFailed },
             set: { if !$0 { store.savingFailed = false } }
         )) {
-            Button(lang("확인", "閉じる"), role: .cancel) {}
+            if let retry {
+                Button(lang("다시 저장", "保存を再試行"), action: retry)
+                Button(lang("사진 버리기", "写真を破棄"), role: .destructive) { cancel?() }
+            } else {
+                Button(lang("확인", "閉じる"), role: .cancel) {}
+            }
         } message: {
             Text(lang("기기의 저장 공간을 확인하고 다시 시도해 주세요.", "端末の空き容量を確認して、もう一度お試しください。"))
         }
@@ -44,6 +51,12 @@ struct DiaryRoot: View {
     @State private var editing = false
     @State private var panel: Panel?
     @State private var nextPanel: Panel?
+    @State private var camera = false
+    @State private var cameraAfterDismiss = false
+    @State private var waitingForCameraDismissal = false
+    @State private var importingDay = Date()
+    @State private var pendingShot: (photo: PreparedPhoto, time: Date)?
+    @State private var writingShot = false
     @State private var focused: UUID?
     @State private var changingTitle = false
     @State private var titleDraft = ""
@@ -70,7 +83,9 @@ struct DiaryRoot: View {
     private var page: Int {
         min(pair, max(0, ((current?.pictures(at: hour).count ?? 1) - 1) / 2))
     }
-    private var canRename: Bool { !titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canRename: Bool {
+        !titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || current?.scene(at: hour).title.isEmpty == false
+    }
 
     var body: some View {
         Group {
@@ -82,19 +97,23 @@ struct DiaryRoot: View {
                 } actions: { Button(lang("다시 시도", "再試行")) { store.reload() } }
             } else if let current {
                 BookView(lang: lang, book: current, hour: hour, pair: page, editing: editing, action: handle)
-                    .id(current.people.map(lang.name))
+                    .id([current.id.uuidString] + current.people.map(lang.name))
             } else {
                 ContentUnavailableView {
                     Label(lang("첫 사진 일기", "最初の写真日記"), systemImage: "book.pages")
                 } description: {
-                    Text(lang("함께한 날을 고르거나 다음 만남을 잡아보세요.", "一緒に過ごした日を選ぶか、次の予定を立てよう。"))
+                    Text(lang("오늘의 첫 사진을 찍거나, 사진첩에서 기록할 날짜를 골라보세요.", "今日の一枚を撮るか、アルバムから記録する日を選びましょう。"))
                 } actions: {
-                    Button(lang("사진첩 열기", "アルバムを開く")) { panel = .library }.buttonStyle(ActionPill())
-                    Button(lang("약속 잡기", "予定を立てる")) { panel = .planner }
+                    Button { startCapture() } label: { CaptureLabel(lang: lang) }
+                        .buttonStyle(ActionPill()).accessibilityIdentifier("diary.capture")
+                    Button(lang("사진첩 열기", "アルバムを開く")) { panel = .library }
+                        .accessibilityIdentifier("diary.library")
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .disabled(writingShot)
+        .overlay { if writingShot && !camera { ProgressView() } }
         .overlay(alignment: .bottom) {
             if let feedback {
                 Text(feedback).font(.subheadline.bold()).foregroundStyle(.white)
@@ -108,7 +127,10 @@ struct DiaryRoot: View {
             do { try await Task.sleep(for: .seconds(2)); feedback = nil } catch {}
         }
         .sheet(item: $panel, onDismiss: {
-            if let nextPanel {
+            if cameraAfterDismiss {
+                cameraAfterDismiss = false
+                startCapture()
+            } else if let nextPanel {
                 self.nextPanel = nil
                 panel = nextPanel
             }
@@ -119,6 +141,25 @@ struct DiaryRoot: View {
                 .tint(Theme.teal)
                 .preferredColorScheme(.light)
         }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $camera, onDismiss: {
+            waitingForCameraDismissal = false
+            if nextPanel == .today {
+                nextPanel = nil
+                beginTodayImport()
+            }
+        }) {
+            QuickCameraView(lang: lang, onShot: { photo, time in
+                pendingShot = (photo, time)
+                saveShot()
+            }, onLibrary: {
+                nextPanel = .today
+                camera = false
+            }, onClose: { camera = false })
+            .overlay { if writingShot { ProgressView().tint(.white) } }
+            .environment(\.locale, lang.locale)
+        }
+        #endif
         .alert(lang("장면 제목", "シーンのタイトル"), isPresented: $changingTitle) {
             TextField(lang("제목", "タイトル"), text: $titleDraft)
             Button(lang("취소", "キャンセル"), role: .cancel) {}
@@ -127,7 +168,8 @@ struct DiaryRoot: View {
                 editScene { $0.title = title; $0.japanese = nil }
             }.disabled(!canRename)
         }
-        .modifier(SaveWarning(lang: lang, store: store, active: panel == nil))
+        .modifier(SaveWarning(lang: lang, store: store, active: panel == nil && !camera && !waitingForCameraDismissal,
+                              retry: pendingShot == nil ? nil : saveShot, cancel: { pendingShot = nil }))
         .environment(\.locale, lang.locale)
         .tint(Theme.teal)
         .preferredColorScheme(.light)
@@ -145,15 +187,51 @@ struct DiaryRoot: View {
         }
     }
 
-    @discardableResult
-    private func create(title: String, date: Date, people: [Int], plan: MeetupPlan? = nil) -> Bool {
-        let book = DiaryBook(title: title, date: date, people: people, plan: plan)
-        let success = store.commit { $0.insert(book) }
-        if success {
+    private func create(title: String, date: Date, people: [Int]) {
+        if store.commit({ $0.insert(DiaryBook(title: title, date: date, people: people, dayZone: TimeZone.current.identifier)) }) {
             selectedHour = nil; pair = 0; editing = false
             transition(to: .add)
         }
-        return success
+    }
+
+    private func startCapture() {
+        #if os(iOS)
+        waitingForCameraDismissal = true
+        camera = true
+        #else
+        beginTodayImport()
+        #endif
+    }
+
+    private func beginTodayImport() {
+        importingDay = .now
+        panel = .today
+    }
+
+    private func saveShot() {
+        guard let shot = pendingShot, !writingShot else { return }
+        writingShot = true
+        Task {
+            if let destination = await store.capture(shot.photo, at: shot.time, lang: lang) {
+                selectedHour = destination.hour
+                pair = destination.pair
+                editing = false
+                pendingShot = nil
+                feedback = lang("오늘 일기에 한 장 붙였어요", "今日の日記に一枚貼りました")
+            }
+            writingShot = false
+            camera = false
+        }
+    }
+
+    private func importPhotos(_ drafts: [PhotoDraft], on day: Date? = nil) {
+        if let destination = store.receive(drafts, on: day, lang: lang) {
+            selectedHour = destination.hour
+            pair = destination.pair
+            editing = false
+            feedback = lang("사진 \(drafts.count)장을 시간순으로 넣었어요", "写真を\(drafts.count)枚追加しました")
+            transition()
+        }
     }
 
     @ViewBuilder private func sheet(for item: Panel) -> some View {
@@ -163,15 +241,28 @@ struct DiaryRoot: View {
         case .library:
             LibraryView(lang: lang, books: store.archive.books.map { $0.localized(lang) },
                         activeID: store.archive.activeID, open: open,
-                        create: { _ = create(title: $0, date: $1, people: $2) },
+                        create: create,
                         delete: { id in
                             if store.commit({ $0.remove(id) }) { selectedHour = nil; pair = 0; editing = false }
+                        }, capture: {
+                            cameraAfterDismiss = true
+                            transition()
+                        }, edit: { id, title, date in
+                            store.commit { library in
+                                guard let index = library.books.firstIndex(where: { $0.id == id && !$0.isSample }) else { return }
+                                library.books[index].title = title
+                                library.books[index].date = date
+                                library.books[index].dayZone = TimeZone.current.identifier
+                            }
                         })
                 .diarySheet()
-        case .planner:
-            PlannerView(lang: lang, people: current?.people ?? [0, 1, 2]) { plan in
-                guard let meeting = plan.meeting else { return false }
-                return create(title: plan.title, date: meeting, people: plan.attendees, plan: plan)
+        case .today:
+            let destination = store.archive.bookForCapture(at: importingDay)
+            let clock = Calendar.current.dateComponents([.hour, .minute], from: importingDay)
+            PhotoInputView(lang: lang, people: destination?.people ?? [0],
+                           defaultMinute: (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
+                           destination: destination?.title ?? lang("오늘 일기", "今日の日記")) { drafts in
+                importPhotos(drafts, on: importingDay)
             }
         default:
             if let book = current {
@@ -182,34 +273,39 @@ struct DiaryRoot: View {
 
     @ViewBuilder private func activeSheet(_ item: Panel, book: DiaryBook) -> some View {
         switch item {
-        case .itinerary:
-            if let plan = book.plan { PlanSummaryView(plan: plan, lang: lang) }
-        case .add:
-            PhotoInputView(lang: lang, people: book.people,
-                           defaultMinute: book.pictures(at: hour).first?.minute ?? (book.startMinute / 60 == hour ? book.startMinute : hour * 60)) { drafts in
-                if let destination = store.receive(drafts) {
-                    selectedHour = destination.0; pair = destination.1
-                    feedback = lang("사진 \(drafts.count)장을 시간순으로 넣었어요", "写真を\(drafts.count)枚追加しました")
-                    transition()
-                }
+        case .stationery:
+            StationeryView(lang: lang, book: book) { style in
+                if store.update({ $0.paperID = style.rawValue }) { transition() }
             }
+        case .add:
+            let fallback = book.startMinute / 60 == hour ? book.startMinute : hour * 60
+            PhotoInputView(lang: lang, people: book.people,
+                           defaultMinute: book.pictures(at: hour).first?.minute ?? fallback,
+                           destination: book.title) { drafts in importPhotos(drafts) }
         case .recap:
-            RecapView(lang: lang, book: book, onPick: { id in store.update { $0.pick(id) } },
-                      onNext: { transition(to: .planner) })
+            RecapView(lang: lang, book: book, onPick: { id in store.update { $0.pick(id) } })
         case .export:
             PageExportView(lang: lang, book: book, hour: hour, photos: Array(book.pictures(at: hour).dropFirst(page * 2).prefix(2)))
         case .note:
             NoteSheet(lang: lang, people: book.people, notes: book.scene(at: hour).notes, save: { note in
-                if editScene({ $0.notes.append(note) }) { transition() }
+                if editScene({ scene in
+                    if let index = scene.notes.firstIndex(where: { $0.id == note.id }) {
+                        scene.notes[index] = note
+                    } else {
+                        scene.notes.append(note)
+                    }
+                }) { transition() }
             }, remove: { id in editScene { $0.notes.removeAll { $0.id == id } } })
         case .photo:
             if let photo = book.photos.first(where: { $0.id == focused }) {
                 DetailSheet(lang: lang, photo: photo, pick: {
-                    if photo.isPick { transition(to: .recap) }
-                    else if store.update({ $0.pick(photo.id) }) {
-                        feedback = lang("대표 사진을 바꿨어요", "代表写真を変更しました")
-                        transition()
-                    }
+                    if toggleStar(photo.id) { transition() }
+                }, retime: { minute in
+                    guard store.update({ $0.retime(photo.id, minute: minute) }),
+                          let destination = current?.spread(for: photo.id) else { return }
+                    selectedHour = destination.hour
+                    pair = destination.pair
+                    transition()
                 }, remove: {
                     guard store.update({ $0.remove(photo.id) }) else { return }
                     pair = page
@@ -225,22 +321,30 @@ struct DiaryRoot: View {
         return store.update { $0.edit(slot, change) }
     }
 
+    @discardableResult private func toggleStar(_ id: UUID) -> Bool {
+        guard let photo = current?.photos.first(where: { $0.id == id }),
+              store.update({ $0.pick(id) }) else { return false }
+        feedback = photo.isPick ? lang("별표를 뗐어요", "星を外しました") : lang("별표를 붙였어요", "星をつけました")
+        return true
+    }
+
     private func handle(_ action: DiaryAction) {
         switch action {
         case .library: panel = .library
-        case .planner: panel = .planner
-        case .itinerary: panel = .itinerary
+        case .capture: startCapture()
+        case .stationery: panel = .stationery
         case .recap: panel = .recap
         case .settings: panel = .settings
         case .note: panel = .note
-        case .add: panel = .add
+        case .add:
+            if current?.isSample == true { beginTodayImport() }
+            else { panel = .add }
         case .export: panel = .export
         case .edit:
             titleDraft = current?.scene(at: hour).title ?? ""
             changingTitle = true
         case .photo(let id): focused = id; panel = .photo
-        case .pick(let id):
-            if store.update({ $0.pick(id) }) { feedback = lang("대표 사진을 바꿨어요", "代表写真を変更しました") }
+        case .pick(let id): toggleStar(id)
         case .show(let key, let page):
             withAnimation(.easeOut(duration: 0.16)) {
                 selectedHour = key; pair = page; editing = false

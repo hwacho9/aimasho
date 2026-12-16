@@ -54,14 +54,28 @@ struct DiaryBook: Equatable, Identifiable, Codable {
     var photos: [DiaryPhoto] = []
     var scenes: [Int: DiaryScene] = [:]
     var isSample = false
-    var plan: MeetupPlan?
+    var plan: ArchivedPlan?
+    var paperID: String?
+    var dayZone: String?
+
+    // An outing keeps its local calendar day even after the device changes time zone.
+    func calendarDate(in calendar: Calendar = .current) -> Date {
+        guard let dayZone, let origin = TimeZone(identifier: dayZone),
+              origin != calendar.timeZone else { return date }
+        var source = calendar
+        source.timeZone = origin
+        let stamp = source.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return calendar.date(from: stamp) ?? date
+    }
 
     var picks: [DiaryPhoto] {
-        people.compactMap { person in photos.first { $0.isPick && $0.person == person } }
+        photos.filter(\.isPick)
     }
 
     var startMinute: Int {
-        Calendar.current.component(.hour, from: date) * 60 + Calendar.current.component(.minute, from: date)
+        var calendar = Calendar.current
+        if let dayZone, let zone = TimeZone(identifier: dayZone) { calendar.timeZone = zone }
+        return calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
     }
 
     var hours: [Int] {
@@ -74,28 +88,35 @@ struct DiaryBook: Equatable, Identifiable, Codable {
     func pictures(at hour: Int) -> [DiaryPhoto] { photos.filter { $0.minute / 60 == hour } }
 
     mutating func add(_ batch: [DiaryPhoto]) {
-        var seen = Set(photos.map(\.person))
         var existing = Set(photos.map(\.id))
-        for var photo in batch where people.contains(photo.person) && (0..<1440).contains(photo.minute) {
+        for photo in batch where people.contains(photo.person) && (0..<1440).contains(photo.minute) {
             guard existing.insert(photo.id).inserted else { continue }
-            photo.isPick = seen.insert(photo.person).inserted
             photos.append(photo)
         }
         photos.sort { $0.minute < $1.minute }
     }
 
     mutating func pick(_ id: UUID) {
-        guard let owner = photos.first(where: { $0.id == id })?.person else { return }
-        for i in photos.indices where photos[i].person == owner { photos[i].isPick = photos[i].id == id }
+        guard let i = photos.firstIndex(where: { $0.id == id }) else { return }
+        photos[i].isPick.toggle()
+    }
+
+    mutating func retime(_ id: UUID, minute: Int) {
+        guard (0..<1440).contains(minute), let i = photos.firstIndex(where: { $0.id == id }) else { return }
+        photos[i].minute = minute
+        photos.sort { $0.minute < $1.minute }
+    }
+
+    func spread(for id: UUID) -> (hour: Int, pair: Int)? {
+        guard let photo = photos.first(where: { $0.id == id }) else { return nil }
+        let hour = photo.minute / 60
+        guard let index = pictures(at: hour).firstIndex(where: { $0.id == id }) else { return nil }
+        return (hour, index / 2)
     }
 
     @discardableResult mutating func remove(_ id: UUID) -> DiaryPhoto? {
         guard let i = photos.firstIndex(where: { $0.id == id }) else { return nil }
-        let removed = photos.remove(at: i)
-        if removed.isPick, let j = photos.firstIndex(where: { $0.person == removed.person }) {
-            photos[j].isPick = true
-        }
-        return removed
+        return photos.remove(at: i)
     }
 
     mutating func edit(_ hour: Int, _ change: (inout DiaryScene) -> Void) {
@@ -162,5 +183,27 @@ struct DiaryDisk {
     func save(_ archive: DiaryArchive) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(archive).write(to: url, options: .atomic)
+    }
+}
+
+extension DiaryArchive {
+    /// Respect an open outing on this day, even when several outings share a date.
+    func bookForCapture(at time: Date, calendar: Calendar = .current) -> DiaryBook? {
+        func matches(_ book: DiaryBook) -> Bool {
+            !book.isSample && calendar.isDate(book.calendarDate(in: calendar), inSameDayAs: time)
+        }
+        if let current, matches(current) { return current }
+        return books.first(where: matches)
+    }
+
+    mutating func ensureDay(at time: Date, lang: Language, calendar: Calendar = .current) {
+        if let target = bookForCapture(at: time, calendar: calendar) {
+            activeID = target.id
+            return
+        }
+        var style = Date.FormatStyle.dateTime.month(.defaultDigits).day().locale(lang.locale)
+        style.timeZone = calendar.timeZone
+        let stamp = time.formatted(style)
+        insert(DiaryBook(title: lang("\(stamp)의 기록", "\(stamp)の記録"), date: time, people: [0], dayZone: calendar.timeZone.identifier))
     }
 }

@@ -49,16 +49,34 @@ import SwiftUI
         commit { $0.update(change) }
     }
 
-    func receive(_ drafts: [PhotoDraft]) -> (Int, Int)? {
+    /// New files belong to this transaction until the archive has been committed.
+    func receive(_ drafts: [PhotoDraft], on day: Date? = nil, lang: Language = .system) -> (hour: Int, pair: Int)? {
         let incoming = drafts.map { DiaryPhoto(source: $0.source, minute: $0.minute, person: $0.person) }
-        guard let first = incoming.first, let book = archive.current,
-              incoming.allSatisfy({ book.people.contains($0.person) && (0..<1440).contains($0.minute) }),
-              update({ $0.add(incoming) }) else {
-            incoming.forEach { PhotoFiles.remove($0.source) }
+        let people = day.map { archive.bookForCapture(at: $0)?.people ?? [0] } ?? archive.current?.people
+        guard let first = incoming.first, let people,
+              incoming.allSatisfy({ people.contains($0.person) && (0..<1440).contains($0.minute) }),
+              commit({ library in
+                  if let day { library.ensureDay(at: day, lang: lang) }
+                  library.update { $0.add(incoming) }
+              }) else {
+            let previous = Set(archive.books.flatMap { $0.photos.map(\.source) })
+            incoming.filter { !previous.contains($0.source) }.forEach { PhotoFiles.remove($0.source) }
+            savingFailed = true
             return nil
         }
-        let hour = first.minute / 60
-        let index = archive.current?.pictures(at: hour).firstIndex { $0.id == first.id } ?? 0
-        return (hour, index / 2)
+        return archive.current?.spread(for: first.id)
+    }
+
+    func capture(_ photo: PreparedPhoto, at time: Date, lang: Language) async -> (hour: Int, pair: Int)? {
+        let clock = Calendar.current.dateComponents([.hour, .minute], from: time)
+        let minute = (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
+        do {
+            let source = try await Task.detached(priority: .userInitiated) { try PhotoFiles.write(photo) }.value
+            let person = archive.bookForCapture(at: time)?.people.first ?? 0
+            return receive([PhotoDraft(source: source, minute: minute, person: person)], on: time, lang: lang)
+        } catch {
+            savingFailed = true
+            return nil
+        }
     }
 }
