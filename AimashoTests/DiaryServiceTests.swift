@@ -476,6 +476,30 @@ extension DiaryServiceTests {
     }
 
     @MainActor
+    func testFailedRestoreRetriesSameBookBeforeAdvancing() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        try disk.save(DiaryArchive(books: []))
+        let books = [snapshot(), snapshot()].sorted { $0.id.uuidString < $1.id.uuidString }
+        let index = directoryReply(books.map(\.id))
+        let success = try books.map { (200, String(decoding: try JSONEncoder().encode($0), as: UTF8.self)) }
+        let http = ScriptedDiaryHTTP([appleReply(), index, (503, "{}"), index] + success)
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        try await store.connectApple(proof, mode: .signIn)
+        do {
+            _ = try await store.restoreAppleBooks()
+            XCTFail("A network outage must leave the book eligible for retry")
+        } catch DiaryServiceError.unavailable {}
+        XCTAssertTrue(store.indexNeedsRetry)
+        XCTAssertNil(store.restoreCursor)
+        let restored = try await store.restoreAppleBooks()
+        XCTAssertEqual(restored, 2)
+        XCTAssertFalse(store.indexNeedsRetry)
+        XCTAssertEqual(store.archive.books.map(\.id), books.map(\.id))
+    }
+
+    @MainActor
     func testStaleDirectoryEntriesDoNotBlockSubsequentRestoreBatches() async throws {
         let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: disk.url) }

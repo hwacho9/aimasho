@@ -40,8 +40,8 @@ extension DiaryStore {
             do {
                 guard let account = try await client.appleAccount(), !account.needsLogin else { return }
                 let ids = try sharedIDs(for: account.uid)
-                _ = try await client.directory(ids: ids, uid: account.uid)
-                indexNeedsRetry = false
+                let known = try await client.directory(ids: ids, uid: account.uid)
+                if known == ids { indexNeedsRetry = false }
             } catch { indexNeedsRetry = true }
         }
     }
@@ -73,7 +73,6 @@ extension DiaryStore {
         let local = try sharedIDs(for: account.uid)
         indexNeedsRetry = true
         let known = try await client.directory(ids: local, uid: account.uid)
-        indexNeedsRetry = false
         let ordered = known.subtracting(local).sorted { $0.uuidString < $1.uuidString }
         let next = restoreCursor.flatMap { cursor in ordered.firstIndex { $0.uuidString > cursor.uuidString } } ?? 0
         let missing = Array(ordered[next...])
