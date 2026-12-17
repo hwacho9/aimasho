@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		848A877980D8128E78A9FE2B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 26B2A637F7DC4079D5AB78A5 /* PrivacyInfo.xcprivacy */; };
 		01030C4EBEA98335FF583107 /* window.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 95D38C3C070793D301BBAC74 /* window.jpg */; };
 		01AE33A61159AC2A810FFCD0 /* ArchivedPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B9E484FED37CDC460BC9A3 /* ArchivedPlan.swift */; };
 		02099F3CB9DCC20E9B9A4BCF /* DiaryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA62B2DCA1549BEABB010340 /* DiaryService.swift */; };
@@ -157,6 +158,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		26B2A637F7DC4079D5AB78A5 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		7D0182D1635EA29C287A624B /* Aimasho.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Aimasho.entitlements; sourceTree = "<group>"; };
 		0717AA39D490153F14DC9048 /* AimashoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AimashoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		085BDAD2059B497B61B3BEC4 /* LibraryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryIndex.swift; sourceTree = "<group>"; };
@@ -421,6 +423,7 @@
 			isa = PBXGroup;
 			children = (
 				7D0182D1635EA29C287A624B /* Aimasho.entitlements */,
+				26B2A637F7DC4079D5AB78A5 /* PrivacyInfo.xcprivacy */,
 				3C5190C8EF4E9AA00D885A92 /* MacIcon.icns */,
 				A2997CB9B38939AF1C606FB7 /* Localizable */,
 			);
@@ -621,6 +624,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				848A877980D8128E78A9FE2B /* PrivacyInfo.xcprivacy in Resources */,
 				F0A0B2B577ACB7C82010DC7F /* AppIcon.xcassets in Resources */,
 				B7F5CE71740C45D62EE195FC /* InfoPlist.strings in Resources */,
 				C5C91C0AF873C8E44D20C6AB /* avatar-0.png in Resources */,

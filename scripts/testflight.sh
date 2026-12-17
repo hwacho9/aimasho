@@ -72,6 +72,7 @@ app="$archive/Products/Applications/Aimasho.app"
 echo "아카이브 생성 중  $archive"
 xcodebuild -quiet "${args[@]}" "${sign[@]}" -archivePath "$archive" archive
 codesign --verify --strict "$app"
+plutil -lint "$app/PrivacyInfo.xcprivacy" >/dev/null || fail '완성된 앱의 개인정보 매니페스트를 확인하세요.'
 codesign --display --entitlements - --xml "$app" > "$out/Signed.plist"
 [[ $(plist "$out/Signed.plist" com.apple.developer.applesignin:0) == Default &&
    $(plist "$out/Signed.plist" com.apple.developer.team-identifier) == "$team" ]] ||

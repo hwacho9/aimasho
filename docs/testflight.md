@@ -43,6 +43,8 @@ bash scripts/testflight.sh upload 2
 4. 익명 상태에서 만든 공동 일기를 Apple 계정에 연결한다. Firebase Authentication에서 같은 UID에 Apple 제공자가 추가되었는지, 앱을 다시 열어도 이전 사진과 한마디를 편집할 수 있는지 확인한다.
 5. 친구 계정과 초대 링크, 사진 4장, 한마디 이동을 확인한다. 개인 일기 사진은 기기에 저장된다. 테스트에는 전용 계정과 샘플 사진을 사용한다.
 
+[개인정보 매니페스트](../Aimasho/Support/PrivacyInfo.xcprivacy)는 기기별 설정 저장에 쓰는 UserDefaults와 계정별 공동 일기에서 처리하는 사용자 ID, 별명, 사진, 일기 내용을 선언한다. 업로드 전에 Xcode의 개인정보 보고서를 확인하고 App Store Connect의 개인정보 답변과 실제 운영 환경의 데이터 처리가 일치하는지 확인한다.
+
 ## 공개 출시 전 확인
 
 이 배포 경로는 내부 테스트용이다. Apple 설정에서 로그인 권한을 철회하면 앱에서 재인증을 요청하는지 확인한다. 현재 앱의 로그아웃은 기기에 보관한 계정 정보를 정리한다. 공개 출시 전에는 [Apple 계정 삭제 안내](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion)에 따라 앱 내 계정 삭제 요청, Apple 토큰 철회, 서버의 사용자 데이터 정리와 공동 일기 소유권 처리를 추가로 구현하고 검증해야 한다.

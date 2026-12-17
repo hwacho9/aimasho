@@ -43,6 +43,8 @@ targets:
       - path: Aimasho
         excludes: [Support, AppIcon.xcassets]
       - Aimasho/AppIcon.xcassets
+      - path: Aimasho/Support/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Aimasho/Support/Localizable
     settings:
       base:

@@ -25,13 +25,21 @@ jobs:
       - name: Check release configuration and entitlements
         run: |
           xcodebuild -version
-          plutil -lint Aimasho/Support/Aimasho.entitlements
+          plutil -lint Aimasho/Support/Aimasho.entitlements Aimasho/Support/PrivacyInfo.xcprivacy
           bash -n scripts/testflight.sh
           xcodebuild -quiet -project Aimasho.xcodeproj -scheme Aimasho -configuration Release \
             -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-      - name: Compile the iOS test bundles
+      - name: Verify sign-in and local diary access on an iPhone simulator
         run: |
+          device=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for os, group in sorted(devices.items(), reverse=True)
+              if ".iOS-" in os for d in group if d["name"].startswith("iPhone")))')
           xcodebuild -quiet -project Aimasho.xcodeproj -scheme Aimasho \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -only-testing:AimashoTests/DiaryServiceTests \
+            -only-testing:AimashoTests/DiaryDirectoryTests \
+            -only-testing:AimashoUITests/DiaryFlowTests/testPersonalDiaryDoesNotRequireAppleSignIn test
       - name: Run Swift tests
         run: swift test
