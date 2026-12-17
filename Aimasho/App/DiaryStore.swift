@@ -11,6 +11,7 @@ import SwiftUI
     @Published var accountBusy = false
     @Published var indexNeedsRetry = false
     var restoreCursor: UUID?
+    var needsCredentialCheck = false
     @Published var syncIssues: [UUID: DiaryServiceError] = [:]
 
     init(disk: DiaryDisk = DiaryDisk(url: URL.applicationSupportDirectory.appendingPathComponent("Aimasho/diaries.json")),

@@ -443,3 +443,78 @@ extension DiaryServiceTests {
         XCTAssertFalse(store.accountBusy)
     }
 }
+
+extension DiaryServiceTests {
+    @MainActor
+    func testRestoredArchiveWithoutKeychainCanOnlyRecoverItsOriginalUID() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let original = snapshot()
+        try disk.save(DiaryArchive(books: [try cached(original)]))
+        let credentials = TestCredentials()
+        let http = ScriptedDiaryHTTP([appleReply(uid: "wrong"), appleReply()])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        for uid in ["wrong", original.owner] {
+            do {
+                try await store.connectApple(proof, mode: .recover(uid: uid))
+                XCTFail("Unrelated sessions cannot take ownership of the archive")
+            } catch AppleLoginError.conflict {}
+        }
+        let previous = try await credentials.load()
+        XCTAssertNil(previous)
+        try await store.connectApple(proof, mode: .recover(uid: original.owner))
+        XCTAssertEqual(store.appleAccount?.uid, original.owner)
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 2)
+        for request in requests { try verifyAppleRequest(request, recovery: true) }
+        try await service.invalidateApple(user: proof.user)
+        store.appleAccount = try await service.appleAccount()
+        XCTAssertTrue(store.visibleArchive.books.isEmpty)
+        XCTAssertFalse(store.sharingAvailable)
+        XCTAssertEqual(store.book(original.id)?.sharing?.base, original)
+    }
+
+    @MainActor
+    func testStaleDirectoryEntriesDoNotBlockSubsequentRestoreBatches() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        try disk.save(DiaryArchive(books: []))
+        let books = (0..<11).map { _ in snapshot() }.sorted { $0.id.uuidString < $1.id.uuidString }
+        let directory = directoryReply(books.map(\.id))
+        let latest = try XCTUnwrap(books.last)
+        let body = try JSONEncoder().encode(latest)
+        let replies: [(Int, String)] = [appleReply(), directory] + Array(repeating: (403, "{}"), count: 10)
+            + [directory, (200, String(decoding: body, as: UTF8.self))]
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: ScriptedDiaryHTTP(replies))
+        let store = DiaryStore(disk: disk, service: service)
+        try await store.connectApple(proof, mode: .signIn)
+        let first = try await store.restoreAppleBooks()
+        XCTAssertEqual(first, 0)
+        XCTAssertTrue(store.indexNeedsRetry)
+        let second = try await store.restoreAppleBooks()
+        XCTAssertEqual(second, 1)
+        XCTAssertFalse(store.indexNeedsRetry)
+        XCTAssertEqual(store.archive.books.first?.id, latest.id)
+    }
+
+    func testSameDevicePreferencesAreIsolatedByAccount() throws {
+        let uid = UUID().uuidString
+        defer { UserDefaults.diaryPreferences.removeObject(forKey: "diary.local.\(uid)") }
+        var book = try cached(snapshot(owner: uid))
+        book.paperID = "mint"
+        book.sharing?.people["another-member"] = 7
+        book.photos = [DiaryPhoto(source: "soda", minute: 65, person: 0, isPick: true)]
+        try DiaryLocalPreferences.remember([book], uid: uid)
+        let saved = DiaryLocalPreferences.load(uid: uid)
+        XCTAssertEqual(saved.people["another-member"], 7)
+        book.paperID = nil
+        book.photos[0].isPick = false
+        DiaryLocalPreferences.load(uid: UUID().uuidString).restore(&book)
+        XCTAssertNil(book.paperID)
+        XCTAssertTrue(book.picks.isEmpty)
+        saved.restore(&book)
+        XCTAssertEqual(book.paperID, "mint")
+        XCTAssertEqual(book.picks.count, 1)
+    }
+}

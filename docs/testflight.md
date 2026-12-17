@@ -42,3 +42,7 @@ bash scripts/testflight.sh upload 2
 3. iCloud에 로그인하고 이중 인증을 활성화한 iPhone에서 TestFlight로 설치한다. 앨범과 테스트용 사진을 준비하고 Apple 로그인 창을 취소한 뒤 기존 자료가 유지되는지 확인한다.
 4. 익명 상태에서 만든 공동 일기를 Apple 계정에 연결한다. Firebase Authentication에서 같은 UID에 Apple 제공자가 추가되었는지, 앱을 다시 열어도 이전 사진과 한마디를 편집할 수 있는지 확인한다.
 5. 친구 계정과 초대 링크, 사진 4장, 한마디 이동을 확인한다. 개인 일기 사진은 기기에 저장된다. 테스트에는 전용 계정과 샘플 사진을 사용한다.
+
+## 공개 출시 전 확인
+
+이 배포 경로는 내부 테스트용이다. Apple 설정에서 로그인 권한을 철회하면 앱에서 재인증을 요청하는지 확인한다. 현재 앱의 로그아웃은 기기에 보관한 계정 정보를 정리한다. 공개 출시 전에는 [Apple 계정 삭제 안내](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion)에 따라 앱 내 계정 삭제 요청, Apple 토큰 철회, 서버의 사용자 데이터 정리와 공동 일기 소유권 처리를 추가로 구현하고 검증해야 한다.

@@ -118,9 +118,41 @@ erDiagram
 
 ## 2. 인증과 접근 권한
 
-개인 일기는 로그인 없이 사용할 수 있다. 공동 일기는 Firebase 익명 인증으로 UID를 발급받고, HTTPS 요청마다 ID 토큰을 보낸다. 서버는 토큰의 유효성과 취소 여부를 확인한다. 기기의 키체인에는 갱신 토큰을 저장한다.
+개인 일기는 로그인 없이 사용할 수 있다. 공동 일기는 Firebase 익명 인증 또는 Apple 로그인으로 발급받은 ID 토큰을 HTTPS 요청에 첨부한다. 서버는 토큰의 유효성과 취소 여부를 확인한다.
 
-**계정 복구 범위**가 중요하다. 현재 사진 일기 앱은 이메일·Apple 계정으로 가입하거나 다른 기기에서 로그인하는 화면이 없다. 기기를 바꾸거나 키체인 정보를 잃으면 기존 UID 소유권을 복구하는 기능도 없다. 같은 별명을 입력해도 기존 계정의 권한은 이어지지 않는다.
+### 계정 연결과 새 기기 복원
+
+```mermaid
+erDiagram
+    FirebaseUser ||--o| AppleProvider : "연결"
+    FirebaseUser ||--o| UserProfile : "본인만 접근"
+    FirebaseUser ||--o{ Member : "참여"
+    Diary ||--|{ Member : "권한 확인"
+    FirebaseUser {
+        string uid PK
+    }
+    AppleProvider {
+        string providerUID PK
+    }
+    UserProfile {
+        string uid PK
+        array diaryBookIDs
+    }
+    Member {
+        string uid FK
+        string name
+    }
+    Diary {
+        string id PK
+    }
+```
+
+- **기존 기기에서 처음 연결**하면 동의를 받고 익명 계정의 ID 토큰과 Apple 인증 정보를 Firebase에 전달한다. 반환된 UID가 기존 공동 일기의 UID와 일치해야 키체인을 갱신한다. 이미 다른 계정과 연결된 경우 자동으로 계정을 바꾸지 않는다.
+- **새 기기에서 로그인**하면 본인의 `users/{uid}.diaryBookIDs`에 있는 공동 일기 UUID를 조회한다. 기기에 이미 있던 공동 일기도 같은 UID인지 확인하고 Firestore 배열에 중복 없이 추가한다. 기존 프로필 필드, 사진, 일기 내용은 이 작업에서 변경하지 않는다. 앱은 목록을 한 계정당 1,024개까지 처리한다.
+- **복구할 때** 일기마다 `sharedDiary.read`의 참여 권한과 응답의 UID를 확인한다. 목록에 ID가 있어도 참여자가 아니면 가져올 수 없다. 한 번에 10권씩 확인하고, 남은 일기는 설정에서 다시 불러온다. 저장되지 않은 개인 일기나 Apple에 연결하지 않은 익명 계정은 이 방법으로 복구할 수 없다.
+- **접근 철회와 로그아웃**을 구분한다. Apple이 권한 철회를 확인하면 갱신 토큰을 무효화하고 공동 일기를 숨긴다. 다시 인증할 때 원래 UID를 확인한다. 사용자가 직접 로그아웃하면 미전송 편집이 없는지, 원격 목록에 공동 일기가 등록됐는지 확인하고 기기의 공동 일기 사본을 제거한다. 개인 일기와 기기별 장식 설정은 남긴다.
+
+[Apple 인증 요청](../Aimasho/Sharing/AppleLogin.swift) · [계정 전환](../Aimasho/Sharing/DiaryAccount.swift) · [복구 목록](../Aimasho/Sharing/DiaryDirectory.swift) · [설정 및 배포](./testflight.md)
 
 [Firestore 규칙](../firebase/firestore.rules)은 공동 일기 경로에 클라이언트의 직접 읽기·쓰기를 허용하지 않는다. 앱은 `asia-northeast1` 리전의 HTTPS 함수 `sharedDiary`를 호출한다. 함수가 요청자와 해당 일기의 관계를 확인하고 Admin SDK로 읽고 쓴다.
 
@@ -164,7 +196,7 @@ erDiagram
 | Application Support의 `Aimasho/diaries.json` | `DiaryArchive` 안에 `books` 배열과 마지막 선택값 `activeID`를 보관한다. 저장할 때 JSON을 원자적으로 교체한다. |
 | Application Support의 `Aimasho/Photos/{UUID}.jpg` | 위치 등 원본 메타데이터를 제거한 긴 변 최대 1,800픽셀의 사본이다. `DiaryPhoto.source`가 파일명 또는 예시 리소스 이름을 가리킨다. |
 | UserDefaults | `diary.person.{번호}`, `diary.additionalPeople`, `diary.pinnedCompanions`, `diary.sharing.nickname`, `diary.language` 등 기기 설정을 보관한다. |
-| Keychain | 앱과 서버 주소별로 Firebase 갱신 토큰을 보관한다. 잠금 해제 시 해당 기기에서만 사용한다. |
+| Keychain | 앱과 서버 주소별로 Firebase 갱신 토큰을 보관한다. Apple 계정은 Firebase UID 및 Apple 사용자 식별자를 함께 기록한다. Apple ID 토큰과 nonce는 저장하지 않는다. 잠금 해제 시 해당 기기에서만 사용한다. |
 
 ### 기기와 서버의 차이
 

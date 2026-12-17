@@ -1,7 +1,7 @@
 import Foundation
 
 extension DiaryStore {
-    var sharingAvailable: Bool { service != nil }
+    var sharingAvailable: Bool { service != nil && appleAccount?.needsLogin != true }
 
     func createShared(title: String, date: Date, name: String) async throws -> UUID {
         guard let service, !unreadable else { throw DiaryServiceError.notConfigured }
@@ -129,8 +129,9 @@ extension DiaryStore {
         guard joining || local != nil else { return }
         if (local?.sharing?.base.revision ?? -1) > state.revision { return }
         let mapping = try memberIDs(state.members, user: user)
-        let merged = try DiaryBook.reconciled(state, userID: user, people: mapping, sources: files,
+        var merged = try DiaryBook.reconciled(state, userID: user, people: mapping, sources: files,
                                               local: local, acknowledging: edit)
+        if local == nil { DiaryLocalPreferences.load(uid: user).restore(&merged) }
         if merged == local && !joining { return }
         guard commit({ archive in
             if let i = archive.books.firstIndex(where: { $0.id == state.id }) {
@@ -147,9 +148,14 @@ extension DiaryStore {
     /// UIDs, never a matching display name, connect the same friend across outings.
     private func memberIDs(_ members: [SharedMember], user: String) throws -> [String: Int] {
         var result = [user: 0]
+        let remembered = DiaryLocalPreferences.load(uid: user).people
         for member in members where member.uid != user {
             if let existing = archive.books.lazy.compactMap({ $0.sharing?.people[member.uid] }).first, existing > 0 {
                 result[member.uid] = existing
+                continue
+            }
+            if let id = remembered[member.uid], CompanionDirectory.ids.contains(id), !result.values.contains(id) {
+                result[member.uid] = id
                 continue
             }
             let clean = CompanionDirectory.normalized(member.name)

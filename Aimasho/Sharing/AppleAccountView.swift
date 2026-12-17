@@ -15,14 +15,20 @@ private struct AppleChallenge {
 
 extension DiaryStore {
     func checkAppleCredential() async {
-        guard let client = appleClient, !accountBusy else { return }
+        guard let client = appleClient else { return }
+        if accountBusy { needsCredentialCheck = true; return }
+        needsCredentialCheck = false
         do {
             appleAccount = try await client.appleAccount()
             guard let account = appleAccount, !account.needsLogin else { return }
             let state = try await ASAuthorizationAppleIDProvider().credentialState(forUserID: account.user)
-            guard !accountBusy, appleAccount == account else { return }
+            if accountBusy { needsCredentialCheck = true; return }
+            guard appleAccount == account else { return }
             switch state {
             case .revoked, .notFound:
+                accountBusy = true
+                defer { accountBusy = false; syncDriver.resume(self) }
+                await syncDriver.suspend()
                 try await client.invalidateApple(user: account.user)
                 appleAccount = try await client.appleAccount()
                 PendingInvites.shared.clear()
@@ -42,6 +48,7 @@ struct AppleAccountSection: View {
     @State private var challenge: AppleChallenge?
     @State private var notice: String?
     @State private var consent = false
+    @State private var recovering = false
     @State private var confirmLogout = false
     @State private var ready = false
     @State private var processing = false
@@ -74,15 +81,27 @@ struct AppleAccountSection: View {
                     .accessibilityIdentifier("account.logout")
             } else if let mode {
                 if needsConsent {
-                    Toggle(lang("이 기기의 공동 일기를 Apple 계정에 연결할게요.",
-                                "この端末のみんなの日記をAppleアカウントに連携します。"),
-                           isOn: $consent)
-                        .accessibilityIdentifier("account.consent")
+                    Picker(lang("계정 연결", "アカウント連携"), selection: $recovering) {
+                        Text(lang("처음 연결", "初めて連携")).tag(false)
+                        Text(lang("이미 연결했어요", "連携済み")).tag(true)
+                    }.pickerStyle(.segmented)
+                    if recovering {
+                        Text(lang("이 공동 일기에 연결한 Apple 계정으로 로그인해 주세요.",
+                                  "この日記に連携したAppleアカウントでサインインしてください。"))
+                    } else {
+                        Toggle(lang("이 기기의 공동 일기를 Apple 계정에 연결할게요.",
+                                    "この端末のみんなの日記をAppleアカウントに連携します。"),
+                               isOn: $consent)
+                            .accessibilityIdentifier("account.consent")
+                    }
                 } else if store.appleAccount != nil {
                     Text(lang("같은 Apple 계정으로 다시 로그인해 주세요.", "同じAppleアカウントでもう一度サインインしてください。"))
                 }
                 SignInWithAppleButton(.continue) { request in
-                    let value = AppleChallenge(mode: mode)
+                    let selected: AppleLoginMode
+                    if recovering, case .link(let uid) = mode { selected = .recover(uid: uid) }
+                    else { selected = mode }
+                    let value = AppleChallenge(mode: selected)
                     challenge = value
                     request.nonce = value.digest
                     request.state = value.state
@@ -106,7 +125,7 @@ struct AppleAccountSection: View {
                 }
                 .signInWithAppleButtonStyle(.black)
                 .frame(height: 48)
-                .disabled(needsConsent && !consent)
+                .disabled(needsConsent && !recovering && !consent)
                 .accessibilityIdentifier("account.apple")
             } else {
                 Text(lang("기존 일기의 계정을 확인할 수 없어요.", "既存の日記のアカウントを確認できません。"))
@@ -134,6 +153,7 @@ struct AppleAccountSection: View {
                     do {
                         try await store.disconnectApple()
                         consent = false
+                        recovering = false
                         notice = nil
                     } catch AppleLoginError.pendingEdits {
                         notice = lang("공동 일기에 보내지 못한 변경이 있어요. 동기화 후 다시 시도해 주세요.",

@@ -6,6 +6,13 @@ extension DiaryStore {
         return client
     }
 
+    var visibleArchive: DiaryArchive {
+        guard appleAccount?.needsLogin == true else { return archive }
+        var local = archive
+        local.books.removeAll { $0.sharing != nil }
+        return local
+    }
+
     private var participants: Set<String> {
         Set(archive.books.compactMap { $0.sharing?.userID })
     }
@@ -45,7 +52,11 @@ extension DiaryStore {
         defer { accountBusy = false; syncDriver.resume(self) }
         await syncDriver.suspend()
         let current = try appleMode(account: await client.appleAccount())
-        guard current == mode else { throw AppleLoginError.conflict }
+        if current != mode {
+            // ThisDeviceOnly credentials are not migrated with a restored archive.
+            // An already-linked owner can recover, but cannot swap in another UID.
+            guard case .link(let uid) = current, mode == .recover(uid: uid) else { throw AppleLoginError.conflict }
+        }
         _ = try await client.authenticateApple(proof, mode: mode)
         appleAccount = try await client.appleAccount()
     }
@@ -69,14 +80,15 @@ extension DiaryStore {
         var restored = 0
         for id in missing.prefix(10) {
             try Task.checkCancellation()
-            restoreCursor = id
-            guard book(id) == nil else { continue }
+            guard book(id) == nil else { restoreCursor = id; continue }
             do {
                 let state = try await client.read(id: id, revision: nil)
                 guard state.id == id else { throw DiaryServiceError.invalidResponse }
                 try await apply(state, as: account.uid, joining: true, activate: false)
+                restoreCursor = id
                 restored += 1
             } catch DiaryServiceError.forbidden {
+                restoreCursor = id
                 // A stale index entry must never expose a former member's photos.
                 continue
             }
@@ -99,6 +111,7 @@ extension DiaryStore {
             guard try sharedIDs(for: account.uid) == ids, !archive.books.contains(where: { $0.hasPendingEdits }) else {
                 throw AppleLoginError.pendingEdits
             }
+            try DiaryLocalPreferences.remember(archive.books, uid: account.uid)
             // Disk failure must not leave a signed-out device showing the last account's cached books.
             guard commit({ library in
                 for id in ids { library.remove(id) }
@@ -111,5 +124,36 @@ extension DiaryStore {
         indexNeedsRetry = false
         PendingInvites.shared.clear()
         UserDefaults.diaryPreferences.removeObject(forKey: "diary.sharing.nickname")
+    }
+}
+
+// Only device-local decoration preferences and existing friend IDs survive sign-out.
+// This cache contains no photos, notes, names, invite links or Firebase credentials.
+struct DiaryLocalPreferences: Codable {
+    var people: [String: Int] = [:]
+    var papers: [UUID: String] = [:]
+    var stars: [UUID: Set<UUID>] = [:]
+
+    static func load(uid: String) -> Self {
+        guard let data = UserDefaults.diaryPreferences.data(forKey: "diary.local.\(uid)"),
+              let saved = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return saved
+    }
+
+    static func remember(_ books: [DiaryBook], uid: String) throws {
+        var values = load(uid: uid)
+        for book in books where book.sharing?.userID == uid {
+            guard let shared = book.sharing else { continue }
+            for (person, id) in shared.people where id > 0 { values.people[person] = id }
+            values.papers[book.id] = book.paperID
+            values.stars[book.id] = Set(book.picks.map(\.id))
+        }
+        UserDefaults.diaryPreferences.set(try JSONEncoder().encode(values), forKey: "diary.local.\(uid)")
+    }
+
+    func restore(_ book: inout DiaryBook) {
+        book.paperID = papers[book.id]
+        let picks = stars[book.id] ?? []
+        for index in book.photos.indices { book.photos[index].isPick = picks.contains(book.photos[index].id) }
     }
 }

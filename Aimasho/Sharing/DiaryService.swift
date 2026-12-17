@@ -112,7 +112,12 @@ actor FirebaseDiaryService: DiaryService {
     private func identity(rejected: String? = nil) async throws -> DiaryIdentity {
         try Task.checkCancellation()
         guard !changingAccount else { throw AppleLoginError.busy }
-        if let signingIn { return try await signingIn.value }
+        let started = generation
+        if let signingIn {
+            let fresh = try await signingIn.value
+            guard !changingAccount, generation == started else { throw DiaryServiceError.authentication }
+            return fresh
+        }
         if let session, session.token != rejected, session.expires.timeIntervalSinceNow > 60 { return session }
         let task = Task { [backend, credentials, http, session] in
             try await backend.signIn(credentials: credentials, http: http, expectedUID: session?.uid)
@@ -120,6 +125,7 @@ actor FirebaseDiaryService: DiaryService {
         signingIn = task
         defer { signingIn = nil }
         let fresh = try await task.value
+        guard !changingAccount, generation == started else { throw DiaryServiceError.authentication }
         session = fresh
         return fresh
     }
@@ -161,9 +167,11 @@ actor FirebaseDiaryService: DiaryService {
     }
 
     func invalidateApple(user: String) async throws {
-        guard !changingAccount, signingIn == nil else { throw AppleLoginError.busy }
+        guard !changingAccount else { throw AppleLoginError.busy }
         changingAccount = true
         defer { changingAccount = false }
+        // A token rotation already in progress must finish before removing its credential.
+        if let signingIn { _ = await signingIn.result }
         guard var record = try AppleSession.read(await credentials.load()), record.user == user else { return }
         generation &+= 1
         session = nil

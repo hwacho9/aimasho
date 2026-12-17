@@ -114,7 +114,7 @@ struct DiaryRoot: View {
                 } actions: { Button(lang("다시 시도", "再試行")) { store.reload() } }
             } else {
                 NavigationStack {
-                    DiaryHome(lang: lang, archive: store.archive, open: open, newBook: { date in
+                    DiaryHome(lang: lang, archive: store.visibleArchive, open: open, newBook: { date in
                         newBookDay = date
                         panel = .newBook
                     }, capture: startCapture, importToday: beginTodayImport,
@@ -147,6 +147,11 @@ struct DiaryRoot: View {
         .onChange(of: scenePhase, initial: true) { _, _ in observeSharing() }
         .onChange(of: store.appleAccount) { old, new in
             if old != nil && new == nil { showingDiary = false }
+            if new?.needsLogin == true && current?.sharing != nil {
+                showingDiary = false
+                if panel != .settings { panel = nil }
+            }
+            observeSharing()
         }
         .onChange(of: sharedFocus) { _, _ in observeSharing() }
         .onDisappear { store.syncDriver.observe(store, foreground: false, focus: nil) }
@@ -185,6 +190,11 @@ struct DiaryRoot: View {
         #if os(iOS)
         .task(id: scenePhase) {
             if scenePhase == .active { await store.checkAppleCredential() }
+        }
+        .onChange(of: store.accountBusy) { _, busy in
+            if !busy && store.needsCredentialCheck {
+                Task { await store.checkAppleCredential() }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
             Task { await store.checkAppleCredential() }
@@ -246,7 +256,7 @@ struct DiaryRoot: View {
     }
 
     private func open(_ id: UUID) {
-        guard store.archive.books.contains(where: { $0.id == id }) else { return }
+        guard store.visibleArchive.books.contains(where: { $0.id == id }) else { return }
         if store.archive.activeID == id || store.commit({ $0.activeID = id }) {
             selectedHour = nil; pair = 0; editing = false
             showingDiary = true
@@ -345,7 +355,7 @@ struct DiaryRoot: View {
         case .settings:
             SettingsSheet(store: store, lang: lang) { language = (lang == .ko ? Language.ja : .ko).rawValue }
         case .library:
-            LibraryView(lang: lang, books: store.archive.books.map { $0.localized(lang) },
+            LibraryView(lang: lang, books: store.visibleArchive.books.map { $0.localized(lang) },
                         activeID: store.archive.activeID, group: $group, open: open,
                         create: create,
                         delete: { id in
