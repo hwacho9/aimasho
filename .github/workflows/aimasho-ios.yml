@@ -1,0 +1,53 @@
+name: Aimasho iOS
+on:
+  pull_request:
+    paths:
+      - 'Aimasho/**'
+      - 'AimashoTests/**'
+      - 'AimashoUITests/**'
+      - 'Aimasho.xcodeproj/**'
+      - 'Config/**'
+      - 'Package.swift'
+      - 'project.yml'
+      - 'scripts/testflight.sh'
+      - '.github/workflows/aimasho-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check release configuration and entitlements
+        run: |
+          xcodebuild -version
+          plutil -lint Aimasho/Support/Aimasho.entitlements Aimasho/Support/PrivacyInfo.xcprivacy
+          bash -n scripts/testflight.sh
+          xcodebuild -quiet -project Aimasho.xcodeproj -scheme Aimasho -configuration Release \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Run Swift tests
+        run: swift test
+      - name: Compile iOS tests
+        if: github.event_name == 'pull_request'
+        run: |
+          xcodebuild -quiet -project Aimasho.xcodeproj -scheme Aimasho \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+      - name: Verify sign-in and local diary access on an iPhone simulator
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          device=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for os, group in sorted(devices.items(), reverse=True)
+              if ".iOS-" in os for d in group if d["name"].startswith("iPhone")))')
+          xcodebuild -quiet -project Aimasho.xcodeproj -scheme Aimasho \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -only-testing:AimashoTests/DiaryServiceTests \
+            -only-testing:AimashoTests/DiaryDirectoryTests \
+            -only-testing:AimashoUITests/DiaryFlowTests/testPersonalDiaryDoesNotRequireAppleSignIn test

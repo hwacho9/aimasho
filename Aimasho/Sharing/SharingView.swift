@@ -68,7 +68,11 @@ struct SharingView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if !store.sharingAvailable {
+                    if store.appleAccount?.needsLogin == true {
+                        Label(lang("설정에서 Apple로 다시 로그인해 주세요.", "設定からAppleで再度サインインしてください。"),
+                              systemImage: "person.crop.circle.badge.exclamationmark")
+                            .font(.subheadline).foregroundStyle(Theme.teal)
+                    } else if !store.sharingAvailable {
                         Label(lang("아직 공유 서버가 연결되지 않았어요. 개인 일기는 계속 쓸 수 있어요.",
                                    "共有サーバーが未設定です。個人の日記は引き続き使えます。"),
                               systemImage: "icloud.slash")
@@ -386,6 +390,12 @@ struct SharingView: View {
 
     private var cache: [Key: Selection] = [:]
     private var loading: [Key: Task<Selection, Error>] = [:]
+
+    func clear() {
+        loading.values.forEach { $0.cancel() }
+        loading.removeAll()
+        cache.removeAll()
+    }
 
     func load(key: Key, recipients: [Int], slot: Int? = nil,
               preview: @escaping (String) async throws -> DiaryPreview,

@@ -77,6 +77,8 @@ actor FirebaseDiaryService: DiaryService {
     private let credentials: any DiaryCredentials
     private let http: any DiaryHTTP
     private var session: DiaryIdentity?
+    private var generation: UInt64 = 0
+    private var changingAccount = false
     private var signingIn: Task<DiaryIdentity, Error>?
 
     private static let live: FirebaseDiaryService? = {
@@ -94,6 +96,7 @@ actor FirebaseDiaryService: DiaryService {
             var refresh: String?
             func load() -> String? { refresh }
             func save(_ token: String) { refresh = token }
+            func remove() { refresh = nil }
         }
         return FirebaseDiaryService(backend: .emulator, credentials: MemoryCredentials(), http: DiaryURLSession())
     }
@@ -108,7 +111,13 @@ actor FirebaseDiaryService: DiaryService {
     // Concurrent reads, uploads and invite requests must reuse a single anonymous identity.
     private func identity(rejected: String? = nil) async throws -> DiaryIdentity {
         try Task.checkCancellation()
-        if let signingIn { return try await signingIn.value }
+        guard !changingAccount else { throw AppleLoginError.busy }
+        let started = generation
+        if let signingIn {
+            let fresh = try await signingIn.value
+            guard !changingAccount, generation == started else { throw DiaryServiceError.authentication }
+            return fresh
+        }
         if let session, session.token != rejected, session.expires.timeIntervalSinceNow > 60 { return session }
         let task = Task { [backend, credentials, http, session] in
             try await backend.signIn(credentials: credentials, http: http, expectedUID: session?.uid)
@@ -116,11 +125,80 @@ actor FirebaseDiaryService: DiaryService {
         signingIn = task
         defer { signingIn = nil }
         let fresh = try await task.value
+        guard !changingAccount, generation == started else { throw DiaryServiceError.authentication }
         session = fresh
         return fresh
     }
 
     func userID() async throws -> String { try await identity().uid }
+
+    nonisolated var supportsApple: Bool { backend.supportsApple }
+
+    func appleAccount() async throws -> AppleAccount? {
+        try AppleSession.read(await credentials.load())?.account
+    }
+
+    // No refresh or guest sign-up can finish over an Apple credential exchange.
+    func authenticateApple(_ credential: AppleProof, mode: AppleLoginMode) async throws -> String {
+        guard !changingAccount, signingIn == nil else { throw AppleLoginError.busy }
+        changingAccount = true
+        defer { changingAccount = false }
+        let stored = try await credentials.load()
+        let apple = try AppleSession.read(stored)
+        var linking: DiaryIdentity?
+        switch mode {
+        case .signIn:
+            guard apple == nil else { throw AppleLoginError.conflict }
+        case .link(let uid):
+            guard apple == nil, stored != nil else { throw AppleLoginError.conflict }
+            if let session, session.expires.timeIntervalSinceNow > 60 {
+                linking = session
+            } else {
+                linking = try await backend.signIn(credentials: credentials, http: http, expectedUID: uid)
+            }
+        case .recover(let uid):
+            if let apple, apple.uid != uid || apple.user != credential.user { throw AppleLoginError.conflict }
+        }
+        let (newIdentity, record) = try await backend.exchange(credential, mode: mode, linking: linking, http: http)
+        try await credentials.save(record.encoded())
+        generation &+= 1
+        session = newIdentity
+        return newIdentity.uid
+    }
+
+    func invalidateApple(user: String) async throws {
+        guard !changingAccount else { throw AppleLoginError.busy }
+        changingAccount = true
+        defer { changingAccount = false }
+        // A token rotation already in progress must finish before removing its credential.
+        if let signingIn { _ = await signingIn.result }
+        guard var record = try AppleSession.read(await credentials.load()), record.user == user else { return }
+        generation &+= 1
+        session = nil
+        record.refresh = nil
+        try await credentials.save(record.encoded())
+    }
+
+    func signOutApple(uid: String) async throws {
+        guard !changingAccount, signingIn == nil else { throw AppleLoginError.busy }
+        changingAccount = true
+        defer { changingAccount = false }
+        guard try AppleSession.read(await credentials.load())?.uid == uid else { throw AppleLoginError.conflict }
+        try await credentials.remove()
+        generation &+= 1
+        session = nil
+    }
+
+    func directory(ids: Set<UUID>, uid: String) async throws -> Set<UUID> {
+        guard supportsApple, let account = try await appleAccount(), !account.needsLogin, account.uid == uid else {
+            throw DiaryServiceError.authentication
+        }
+        let auth = try await identity()
+        guard auth.uid == uid else { throw AppleLoginError.conflict }
+        let result = try await DiaryDirectory(http: http).merge(ids: ids, as: auth)
+        guard session?.uid == uid else { throw DiaryServiceError.authentication }
+        return result
+    }
 
     // Only wire fields are encoded. Local file paths and per-device contact IDs stay on the device.
     private struct Request: Encodable {
@@ -144,11 +222,15 @@ actor FirebaseDiaryService: DiaryService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         var rejected: String?
+        let started = generation
         while true {
-            let token = try await identity(rejected: rejected).token
+            let auth = try await identity(rejected: rejected)
+            guard started == generation else { throw DiaryServiceError.authentication }
+            let token = auth.token
             try Task.checkCancellation()
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (data, status) = try await http.send(request)
+            guard started == generation else { throw DiaryServiceError.authentication }
             switch status {
             case 200:
                 guard let response = try? JSONDecoder().decode(Response.self, from: data) else {

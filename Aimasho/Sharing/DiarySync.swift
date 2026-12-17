@@ -1,7 +1,7 @@
 import Foundation
 
 extension DiaryStore {
-    var sharingAvailable: Bool { service != nil }
+    var sharingAvailable: Bool { service != nil && appleAccount?.needsLogin != true }
 
     func createShared(title: String, date: Date, name: String) async throws -> UUID {
         guard let service, !unreadable else { throw DiaryServiceError.notConfigured }
@@ -11,6 +11,7 @@ extension DiaryStore {
                                              dayZone: TimeZone.current.identifier, name: name)
         guard id == state.id, user == state.owner else { throw DiaryServiceError.invalidResponse }
         try await apply(state, as: user, joining: true)
+        indexSharedBooks()
         return id
     }
 
@@ -33,6 +34,7 @@ extension DiaryStore {
         let state = try await service.read(id: id, revision: nil)
         guard state.id == id else { throw DiaryServiceError.invalidResponse }
         try await apply(state, as: user, joining: true)
+        indexSharedBooks()
     }
 
     func joinShared(token: String, name: String) async throws -> UUID {
@@ -41,6 +43,7 @@ extension DiaryStore {
         let user = try await service.userID()
         let state = try await service.join(token: parsed, name: name)
         try await apply(state, as: user, joining: true)
+        indexSharedBooks()
         return state.id
     }
 
@@ -101,7 +104,7 @@ extension DiaryStore {
         }) else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    private func apply(_ state: SharedSnapshot, as user: String, joining: Bool = false,
+    func apply(_ state: SharedSnapshot, as user: String, joining: Bool = false, activate: Bool = true,
                        acknowledging edit: SharedEdit? = nil) async throws {
         guard let service, state.members.contains(where: { $0.uid == user }),
               state.members.count <= 8, state.photos.count <= 200 else { throw DiaryServiceError.invalidResponse }
@@ -126,15 +129,18 @@ extension DiaryStore {
         guard joining || local != nil else { return }
         if (local?.sharing?.base.revision ?? -1) > state.revision { return }
         let mapping = try memberIDs(state.members, user: user)
-        let merged = try DiaryBook.reconciled(state, userID: user, people: mapping, sources: files,
+        var merged = try DiaryBook.reconciled(state, userID: user, people: mapping, sources: files,
                                               local: local, acknowledging: edit)
+        if local == nil { DiaryLocalPreferences.load(uid: user).restore(&merged) }
         if merged == local && !joining { return }
         guard commit({ archive in
             if let i = archive.books.firstIndex(where: { $0.id == state.id }) {
                 archive.books[i] = merged
-                if joining { archive.activeID = state.id }
-            } else {
+                if joining && activate { archive.activeID = state.id }
+            } else if activate {
                 archive.insert(merged)
+            } else {
+                archive.books.append(merged)
             }
         }) else { throw CocoaError(.fileWriteUnknown) }
     }
@@ -142,9 +148,14 @@ extension DiaryStore {
     /// UIDs, never a matching display name, connect the same friend across outings.
     private func memberIDs(_ members: [SharedMember], user: String) throws -> [String: Int] {
         var result = [user: 0]
+        let remembered = DiaryLocalPreferences.load(uid: user).people
         for member in members where member.uid != user {
             if let existing = archive.books.lazy.compactMap({ $0.sharing?.people[member.uid] }).first, existing > 0 {
                 result[member.uid] = existing
+                continue
+            }
+            if let id = remembered[member.uid], CompanionDirectory.ids.contains(id), !result.values.contains(id) {
+                result[member.uid] = id
                 continue
             }
             let clean = CompanionDirectory.normalized(member.name)
@@ -169,6 +180,21 @@ extension DiaryStore {
     private(set) var focus: UUID?
     var listener: Task<SharedSnapshot, Error>?
     private var foreground = false
+    private var suspended = false
+
+    func suspend() async {
+        suspended = true
+        listener?.cancel()
+        delay?.cancel()
+        worker?.cancel()
+        await worker?.value
+    }
+
+    func resume(_ store: DiaryStore) {
+        suspended = false
+        retryAfter.removeAll()
+        wake(store)
+    }
     private var worker: Task<Void, Never>?
     private var retryAfter: [UUID: Date] = [:]
     private var refresh: [UUID] = []
@@ -192,7 +218,7 @@ extension DiaryStore {
     func wake(_ store: DiaryStore) {
         listener?.cancel()
         delay?.cancel()
-        guard foreground, worker == nil, store.sharingAvailable else { return }
+        guard !suspended, foreground, worker == nil, store.sharingAvailable else { return }
         worker = Task { [weak store] in
             defer { self.worker = nil }
             while foreground, let store, !Task.isCancelled {

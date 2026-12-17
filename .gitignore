@@ -26,3 +26,8 @@ firepit-log.txt
 *-debug.log
 *-debug.*.log
 /Config/Local.xcconfig
+*.p8
+*.p12
+*.mobileprovision
+*.xcarchive/
+*.ipa

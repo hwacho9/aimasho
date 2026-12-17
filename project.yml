@@ -43,10 +43,14 @@ targets:
       - path: Aimasho
         excludes: [Support, AppIcon.xcassets]
       - Aimasho/AppIcon.xcassets
+      - path: Aimasho/Support/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Aimasho/Support/Localizable
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.aimasho.diary
+        CODE_SIGN_ENTITLEMENTS: Aimasho/Support/Aimasho.entitlements
+        CURRENT_PROJECT_VERSION: 2
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES

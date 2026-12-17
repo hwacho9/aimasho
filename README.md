@@ -19,9 +19,15 @@
 
 Mac에서는 저장소 루트에서 `swift run Aimasho`로 실행하거나 `swift test`로 단위 테스트를 실행할 수 있습니다. iOS 화면 테스트는 Xcode에서 `Aimasho` 스킴과 시뮬레이터를 선택하고 ⌘U를 누릅니다.
 
+## Apple 로그인과 TestFlight
+
+홈의 **설정 → 내 계정**에서 Apple로 로그인합니다. 기존 공동 일기는 연결에 동의한 뒤 같은 사용자 ID로 이어서 쓸 수 있습니다. 개인 일기는 이 기기에 남습니다.
+
+iOS 서명과 Firebase 제공자 설정, 내부 테스트 빌드 업로드 순서는 [TestFlight 가이드](./docs/testflight.md)를 참고하세요. Mac에서 `bash scripts/testflight.sh check`로 로컬 설정을 확인할 수 있습니다. PR 빌드는 서명 없이 컴파일과 테스트만 실행합니다.
+
 ## Firebase 백엔드
 
-기존 [Cloud Functions](./functions/src/index.ts), [Firebase 설정](./firebase.json), [Firestore 규칙 및 인덱스](./firebase/)를 보존했습니다. 개인 일기는 기기에 보관합니다. 사용자가 생성하거나 참여한 공동 일기만 `sharedDiary` 함수로 동기화합니다. iOS 앱의 운영 설정은 Git에서 제외한 `Config/Local.xcconfig`에 둡니다. 프로젝트를 새로 받은 기기에서는 [연결 방법](./docs/shared-diaries.md)을 확인하세요. Firebase 익명 계정을 사용합니다.
+기존 [Cloud Functions](./functions/src/index.ts), [Firebase 설정](./firebase.json), [Firestore 규칙 및 인덱스](./firebase/)를 보존했습니다. 개인 일기는 기기에 보관합니다. 사용자가 생성하거나 참여한 공동 일기만 `sharedDiary` 함수로 동기화합니다. iOS 앱의 운영 설정은 Git에서 제외한 `Config/Local.xcconfig`에 둡니다. 프로젝트를 새로 받은 기기에서는 [연결 방법](./docs/shared-diaries.md)을 확인하세요. 기기별 익명 계정으로 시작할 수 있으며, iOS 설정에서 Apple 계정을 연결하면 다른 기기에서도 공동 일기를 복구할 수 있습니다.
 
 Node.js 22에서 저장소 루트와 Functions의 의존성을 각각 설치하고 검사합니다.
 
