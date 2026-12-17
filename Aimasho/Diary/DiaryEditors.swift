@@ -197,6 +197,7 @@ struct DetailSheet: View {
 }
 
 struct SettingsSheet: View {
+    @ObservedObject var store: DiaryStore
     @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
     @State private var editingFriend: Int?
     @State private var showingNameEditor = false
@@ -208,6 +209,9 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(iOS)
+                AppleAccountSection(store: store, lang: lang)
+                #endif
                 Section(lang("언어", "言語")) {
                     Button(lang("日本語로 전환", "한국어 に切り替える"), action: toggle)
                         .accessibilityIdentifier("settings.language")
@@ -244,13 +248,14 @@ struct SettingsSheet: View {
                               "星はいくつでも付けられます。振り返りで写真を4枚まで選び、タイトルやひと言を入れるか決められます。"))
                 }
                 Section(lang("기기 내 저장", "この端末に保存")) {
-                    Text(lang("사진과 일기는 이 기기에만 저장돼요. 앱에서 찍은 사진은 사진 보관함에 자동으로 복사되지 않아요. 앱을 지우면 일기도 지워져요.",
-                              "写真と日記はこの端末内に保存します。アプリ内で撮った写真は写真ライブラリに自動保存されません。アプリを削除すると日記も消えます。"))
+                    Text(lang("개인 일기는 이 기기에만 저장돼요. 공동 일기는 참여자와 동기화돼요. 앱에서 찍은 사진은 사진 보관함에 자동으로 복사되지 않아요. 앱을 지우면 개인 일기도 지워져요.",
+                              "個人の日記はこの端末だけに保存し、みんなの日記は参加者と同期します。アプリ内で撮った写真は写真ライブラリに自動保存されません。アプリを削除すると個人の日記も消えます。"))
                 }
             }
             .formStyle(.grouped)
             .navigationTitle(lang("일기 설정", "日記の設定"))
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(lang("완료", "完了")) { dismiss() } } }
+            .interactiveDismissDisabled(store.accountBusy)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(lang("완료", "完了")) { dismiss() }.disabled(store.accountBusy) } }
             .navigationDestination(isPresented: $showingNameEditor) { nameEditor }
         }.diarySheet()
     }

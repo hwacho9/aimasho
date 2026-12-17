@@ -26,6 +26,7 @@ final class DiaryURLSession: NSObject, DiaryHTTP, URLSessionTaskDelegate {
 protocol DiaryCredentials: Sendable {
     func load() async throws -> String?
     func save(_ token: String) async throws
+    func remove() async throws
 }
 
 struct DiaryKeychain: DiaryCredentials {
@@ -51,6 +52,13 @@ struct DiaryKeychain: DiaryCredentials {
         return token
     }
 
+    func remove() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw DiaryServiceError.authentication
+        }
+    }
+
     func save(_ token: String) throws {
         let values = [kSecValueData: Data(token.utf8)]
         var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
@@ -72,7 +80,7 @@ struct DiaryIdentity: Sendable {
 
 struct DiaryBackend: Sendable {
     let endpoint: URL
-    private let signup: URL
+    let signup: URL
     private let refresh: URL
 
     // The app determines all hosts, including the emulator. No invite can select a backend.
@@ -108,7 +116,10 @@ struct DiaryBackend: Sendable {
     #endif
 
     func signIn(credentials: any DiaryCredentials, http: any DiaryHTTP, expectedUID: String?) async throws -> DiaryIdentity {
-        let saved = try await credentials.load()
+        let stored = try await credentials.load()
+        var apple = try AppleSession.read(stored)
+        if let apple, apple.refresh == nil { throw DiaryServiceError.authentication }
+        let saved = apple?.refresh ?? stored
         var request = URLRequest(url: saved == nil ? signup : refresh, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
         request.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
@@ -138,11 +149,15 @@ struct DiaryBackend: Sendable {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard status == 200, let response = try? decoder.decode(Response.self, from: data),
               let uid = response.localId ?? response.userId, !uid.isEmpty, expectedUID == nil || uid == expectedUID,
+              apple == nil || uid == apple?.uid,
               !response.idToken.isEmpty, !response.refreshToken.isEmpty,
               let ttl = TimeInterval(response.expiresIn), ttl.isFinite, ttl > 0 else {
             throw DiaryServiceError.authentication
         }
-        if saved != response.refreshToken { try await credentials.save(response.refreshToken) }
+        if saved != response.refreshToken {
+            apple?.refresh = response.refreshToken
+            try await credentials.save(apple?.encoded() ?? response.refreshToken)
+        }
         return DiaryIdentity(uid: uid, token: response.idToken, expires: Date().addingTimeInterval(ttl))
     }
 }

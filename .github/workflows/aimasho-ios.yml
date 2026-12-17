@@ -1,0 +1,37 @@
+name: Aimasho iOS
+on:
+  pull_request:
+    paths:
+      - 'Aimasho/**'
+      - 'AimashoTests/**'
+      - 'AimashoUITests/**'
+      - 'Aimasho.xcodeproj/**'
+      - 'Config/**'
+      - 'scripts/testflight.sh'
+      - '.github/workflows/aimasho-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release configuration and entitlements
+        run: |
+          xcodebuild -version
+          plutil -lint Aimasho/Support/Aimasho.entitlements
+          bash -n scripts/testflight.sh
+          xcodebuild -quiet -project Aimasho.xcodeproj -scheme Aimasho -configuration Release \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Compile the iOS test bundles
+        run: |
+          xcodebuild -quiet -project Aimasho.xcodeproj -scheme Aimasho \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+      - name: Run Swift tests
+        run: swift test

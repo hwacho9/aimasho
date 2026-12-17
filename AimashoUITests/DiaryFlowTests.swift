@@ -51,6 +51,15 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testPersonalDiaryDoesNotRequireAppleSignIn() {
+        let app = launch()
+        tap("home.settings", in: app)
+        XCTAssertTrue(app.buttons["settings.language"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["account.apple"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["account.unconfigured"].firstMatch.exists)
+    }
+
+    @MainActor
     func testInvitationNeedsExplicitJoinAndKeepsPersonalDiaryAvailable() {
         let app = launch()
         tap("home.sharing", in: app)

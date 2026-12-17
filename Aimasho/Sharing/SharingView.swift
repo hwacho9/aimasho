@@ -387,6 +387,12 @@ struct SharingView: View {
     private var cache: [Key: Selection] = [:]
     private var loading: [Key: Task<Selection, Error>] = [:]
 
+    func clear() {
+        loading.values.forEach { $0.cancel() }
+        loading.removeAll()
+        cache.removeAll()
+    }
+
     func load(key: Key, recipients: [Int], slot: Int? = nil,
               preview: @escaping (String) async throws -> DiaryPreview,
               issue: @escaping () async throws -> DiaryInvite) async throws -> Selection {

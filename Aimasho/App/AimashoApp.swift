@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import AuthenticationServices
+#endif
 
 @main
 struct AimashoApp: App {
@@ -142,6 +145,9 @@ struct DiaryRoot: View {
             presentQueuedInvite()
         }
         .onChange(of: scenePhase, initial: true) { _, _ in observeSharing() }
+        .onChange(of: store.appleAccount) { old, new in
+            if old != nil && new == nil { showingDiary = false }
+        }
         .onChange(of: sharedFocus) { _, _ in observeSharing() }
         .onDisappear { store.syncDriver.observe(store, foreground: false, focus: nil) }
         .onChange(of: current?.photos.map(\.id)) { _, ids in
@@ -177,6 +183,12 @@ struct DiaryRoot: View {
                 .preferredColorScheme(.light)
         }
         #if os(iOS)
+        .task(id: scenePhase) {
+            if scenePhase == .active { await store.checkAppleCredential() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
+            Task { await store.checkAppleCredential() }
+        }
         .fullScreenCover(isPresented: $camera, onDismiss: {
             waitingForCameraDismissal = false
             if nextPanel == .today {
@@ -331,7 +343,7 @@ struct DiaryRoot: View {
             }
             .diarySheet()
         case .settings:
-            SettingsSheet(lang: lang) { language = (lang == .ko ? Language.ja : .ko).rawValue }
+            SettingsSheet(store: store, lang: lang) { language = (lang == .ko ? Language.ja : .ko).rawValue }
         case .library:
             LibraryView(lang: lang, books: store.archive.books.map { $0.localized(lang) },
                         activeID: store.archive.activeID, group: $group, open: open,

@@ -61,9 +61,14 @@
 		675A1150B0A44A927FFB125F /* shadows.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 620021AC265FC656C89E96B4 /* shadows.jpg */; };
 		67C61843C97FECB38DD2D4CE /* train.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 2D2B25EC2B7293FCD3E91B33 /* train.jpg */; };
 		6A54388038E1037AE41C11B1 /* crossing.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 423F8EF7216763D70A7DC850 /* crossing.jpg */; };
+		48948C0E7480273FEA105CED /* AppleAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1460C34C91ADD132C793A076 /* AppleAccountView.swift */; };
+		C25985AAF7B4629C4BCA9F2C /* AppleLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2E17EA20F036A5ABA9EA2D /* AppleLogin.swift */; };
+		CF1F59E91543A35F595A00B9 /* DiaryAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A5B3CD9AAE7D20F634ABCF /* DiaryAccount.swift */; };
+		B94D85DEC5C19E2925B35569 /* DiaryDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5335E7DD04F25B7AC440BD /* DiaryDirectory.swift */; };
 		6A73B1980C1B06E13D9B497A /* DiaryAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85F4A0F114FF8738E350ED80 /* DiaryAuthentication.swift */; };
 		70E5C9B5C1577DFB32433FDF /* sticker-heart.png in Resources */ = {isa = PBXBuildFile; fileRef = 87B742E1AB40AA8EEEA84C71 /* sticker-heart.png */; };
 		76250D838111B990BFD2E7A2 /* DiaryFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C4AB8EB8405DAE100CE02AC /* DiaryFlowTests.swift */; };
+		A5C1894CD1AA875880CD661E /* DiaryDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B548EEF503DAB6CFD3E023 /* DiaryDirectoryTests.swift */; };
 		763441181E52017BE8B05B4F /* DiaryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F05308A84C0D9592A8B696 /* DiaryServiceTests.swift */; };
 		77DB400647C80E01CB24AE66 /* soda.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 99662B7D05E38B613A1B5C1A /* soda.jpg */; };
 		78E29B1E6C0A54DCF6281DFC /* shell.jpg in Resources */ = {isa = PBXBuildFile; fileRef = CF16EDC394290065289FBF32 /* shell.jpg */; };
@@ -112,6 +117,10 @@
 		D8711B35F251D5628615F6A2 /* avatar-0.png in Resources */ = {isa = PBXBuildFile; fileRef = DCC76E6A509627892697A873 /* avatar-0.png */; };
 		DC5EE35F05D510CB0369F9CD /* friends.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D9786415ADDB1FF3BF319FBE /* friends.jpg */; };
 		DCCC6046DC08FDA791841051 /* avatar-3.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E857AE24882D42A7EAC74EE /* avatar-3.png */; };
+		F1C350074A9C122D0E780F0E /* AppleAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1460C34C91ADD132C793A076 /* AppleAccountView.swift */; };
+		33665301BA9BA8ABAF059FD6 /* AppleLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2E17EA20F036A5ABA9EA2D /* AppleLogin.swift */; };
+		4A186482833C40CE8E1D37CD /* DiaryAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A5B3CD9AAE7D20F634ABCF /* DiaryAccount.swift */; };
+		351340894503D61B76EF57F2 /* DiaryDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5335E7DD04F25B7AC440BD /* DiaryDirectory.swift */; };
 		DDDEBBC81CABB1EFB169A84A /* DiaryAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85F4A0F114FF8738E350ED80 /* DiaryAuthentication.swift */; };
 		E08458A91C339D9EB2491A29 /* ExportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8E06F57B874D03B507403A /* ExportViews.swift */; };
 		E453B3D5B6B3F9B018A91E90 /* sticker-camera.png in Resources */ = {isa = PBXBuildFile; fileRef = 95882C1A946E6C3A23A88B19 /* sticker-camera.png */; };
@@ -148,6 +157,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		7D0182D1635EA29C287A624B /* Aimasho.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Aimasho.entitlements; sourceTree = "<group>"; };
 		0717AA39D490153F14DC9048 /* AimashoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AimashoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		085BDAD2059B497B61B3BEC4 /* LibraryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryIndex.swift; sourceTree = "<group>"; };
 		0C4AB8EB8405DAE100CE02AC /* DiaryFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryFlowTests.swift; sourceTree = "<group>"; };
@@ -181,6 +191,10 @@
 		7F8869B227208E372BDB04AE /* DiaryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryPage.swift; sourceTree = "<group>"; };
 		832A7468D4C576DFCFDD404A /* DiaryHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryHome.swift; sourceTree = "<group>"; };
 		83E623D1BCE4F89A9FFCCDDD /* DiaryEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryEditors.swift; sourceTree = "<group>"; };
+		1460C34C91ADD132C793A076 /* AppleAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAccountView.swift; sourceTree = "<group>"; };
+		8C2E17EA20F036A5ABA9EA2D /* AppleLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleLogin.swift; sourceTree = "<group>"; };
+		17A5B3CD9AAE7D20F634ABCF /* DiaryAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryAccount.swift; sourceTree = "<group>"; };
+		7D5335E7DD04F25B7AC440BD /* DiaryDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryDirectory.swift; sourceTree = "<group>"; };
 		85F4A0F114FF8738E350ED80 /* DiaryAuthentication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryAuthentication.swift; sourceTree = "<group>"; };
 		86DAEAD2085179545F171FCA /* beach.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = beach.jpg; sourceTree = "<group>"; };
 		87B742E1AB40AA8EEEA84C71 /* sticker-heart.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-heart.png"; sourceTree = "<group>"; };
@@ -189,6 +203,7 @@
 		93908FDCD930422E52A98343 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		95882C1A946E6C3A23A88B19 /* sticker-camera.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-camera.png"; sourceTree = "<group>"; };
 		95D38C3C070793D301BBAC74 /* window.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = window.jpg; sourceTree = "<group>"; };
+		69B548EEF503DAB6CFD3E023 /* DiaryDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryDirectoryTests.swift; sourceTree = "<group>"; };
 		97F05308A84C0D9592A8B696 /* DiaryServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryServiceTests.swift; sourceTree = "<group>"; };
 		9940D490C25BAF9A488AD344 /* AimashoMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AimashoMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		99662B7D05E38B613A1B5C1A /* soda.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = soda.jpg; sourceTree = "<group>"; };
@@ -234,6 +249,10 @@
 		1C6228844DBEAA18750BA040 /* Sharing */ = {
 			isa = PBXGroup;
 			children = (
+				1460C34C91ADD132C793A076 /* AppleAccountView.swift */,
+				8C2E17EA20F036A5ABA9EA2D /* AppleLogin.swift */,
+				17A5B3CD9AAE7D20F634ABCF /* DiaryAccount.swift */,
+				7D5335E7DD04F25B7AC440BD /* DiaryDirectory.swift */,
 				85F4A0F114FF8738E350ED80 /* DiaryAuthentication.swift */,
 				DCF1E0238163038493A30FCA /* DiaryLink.swift */,
 				FA62B2DCA1549BEABB010340 /* DiaryService.swift */,
@@ -357,6 +376,7 @@
 		A6DA20726C2CECC890A36D90 /* AimashoTests */ = {
 			isa = PBXGroup;
 			children = (
+				69B548EEF503DAB6CFD3E023 /* DiaryDirectoryTests.swift */,
 				97F05308A84C0D9592A8B696 /* DiaryServiceTests.swift */,
 				C3F520273A45EE64D6BFFE55 /* DiaryTests.swift */,
 				C87237E9471B0EA875710E01 /* InviteTests.swift */,
@@ -400,6 +420,7 @@
 		E58ED3DF5123B758E1E75E36 /* Support */ = {
 			isa = PBXGroup;
 			children = (
+				7D0182D1635EA29C287A624B /* Aimasho.entitlements */,
 				3C5190C8EF4E9AA00D885A92 /* MacIcon.icns */,
 				A2997CB9B38939AF1C606FB7 /* Localizable */,
 			);
@@ -529,6 +550,11 @@
 					};
 					B4C53C9AF5434FA4F5F9E42D = {
 						ProvisioningStyle = Automatic;
+						SystemCapabilities = {
+							com.apple.SignInWithApple = {
+								enabled = 1;
+							};
+						};
 					};
 					C1A98AB1127A83CB3CB459F9 = {
 						ProvisioningStyle = Automatic;
@@ -636,6 +662,10 @@
 				8F331069D609D396E0591E62 /* CameraController.swift in Sources */,
 				BCE274D89DBDD73E1EDDFDFF /* Design.swift in Sources */,
 				63D17DEAF2439AB03B0C2E8B /* Diary.swift in Sources */,
+				48948C0E7480273FEA105CED /* AppleAccountView.swift in Sources */,
+				C25985AAF7B4629C4BCA9F2C /* AppleLogin.swift in Sources */,
+				CF1F59E91543A35F595A00B9 /* DiaryAccount.swift in Sources */,
+				B94D85DEC5C19E2925B35569 /* DiaryDirectory.swift in Sources */,
 				6A73B1980C1B06E13D9B497A /* DiaryAuthentication.swift in Sources */,
 				803ED21F527127B75341396C /* DiaryCameraSession.swift in Sources */,
 				040734911EAD94CD3113CBFD /* DiaryEditors.swift in Sources */,
@@ -682,6 +712,10 @@
 				CF519425428C5E7FB2FCB6F4 /* CameraController.swift in Sources */,
 				58BDC3C60BC2EE8EE812AA9A /* Design.swift in Sources */,
 				B05ABD5BC41F99EB071E76C9 /* Diary.swift in Sources */,
+				F1C350074A9C122D0E780F0E /* AppleAccountView.swift in Sources */,
+				33665301BA9BA8ABAF059FD6 /* AppleLogin.swift in Sources */,
+				4A186482833C40CE8E1D37CD /* DiaryAccount.swift in Sources */,
+				351340894503D61B76EF57F2 /* DiaryDirectory.swift in Sources */,
 				DDDEBBC81CABB1EFB169A84A /* DiaryAuthentication.swift in Sources */,
 				FD9C9BDEDA9EF18865C96FF3 /* DiaryCameraSession.swift in Sources */,
 				225D06B553218A5F59DD7E39 /* DiaryEditors.swift in Sources */,
@@ -714,6 +748,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A5C1894CD1AA875880CD661E /* DiaryDirectoryTests.swift in Sources */,
 				763441181E52017BE8B05B4F /* DiaryServiceTests.swift in Sources */,
 				AB73FA870E5E9CA090273F6D /* DiaryTests.swift in Sources */,
 				543C63C7F9C0E1B93C21D696 /* InviteTests.swift in Sources */,
@@ -888,6 +923,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_ENTITLEMENTS = Aimasho/Support/Aimasho.entitlements;
+				CURRENT_PROJECT_VERSION = 2;
 				INFOPLIST_FILE = "Aimasho/Support/iOS-Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1015,6 +1052,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_ENTITLEMENTS = Aimasho/Support/Aimasho.entitlements;
+				CURRENT_PROJECT_VERSION = 2;
 				INFOPLIST_FILE = "Aimasho/Support/iOS-Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

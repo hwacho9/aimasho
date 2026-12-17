@@ -7,6 +7,10 @@ import SwiftUI
     private let disk: DiaryDisk
     let service: (any DiaryService)?
     let syncDriver = DiarySyncDriver()
+    @Published var appleAccount: AppleAccount?
+    @Published var accountBusy = false
+    @Published var indexNeedsRetry = false
+    var restoreCursor: UUID?
     @Published var syncIssues: [UUID: DiaryServiceError] = [:]
 
     init(disk: DiaryDisk = DiaryDisk(url: URL.applicationSupportDirectory.appendingPathComponent("Aimasho/diaries.json")),
