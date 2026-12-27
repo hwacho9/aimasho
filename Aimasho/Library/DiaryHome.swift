@@ -2,7 +2,10 @@ import SwiftUI
 
 struct DiaryHome: View {
     let lang: Language
-    let archive: DiaryArchive
+    @ObservedObject var store: DiaryStore
+    @ObservedObject var feed: DiaryActivityFeed
+    let activity: () -> Void
+    private var archive: DiaryArchive { store.visibleArchive }
     let open: (UUID) -> Void
     let newBook: (Date) -> Void
     let capture: () -> Void
@@ -10,38 +13,65 @@ struct DiaryHome: View {
     let library: (CompanionGroup?) -> Void
     let settings: () -> Void
     let sharing: () -> Void
+    let albumSettings: (DiaryBook) -> Void
+    let delete: (UUID) -> Void
 
     @Environment(\.scenePhase) private var phase
+    @Environment(\.diaryAvatars) private var avatars
     @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
     var pins = CompanionPins()
     @State private var now = Date()
     @State private var month = Date()
     @State private var outings: [DiaryBook] = []
     @State private var choosing = false
+    @State private var removal: DiaryBook?
+    private var account: String? { store.activityUID }
 
     var body: some View {
         let index = DiaryHomeIndex(archive: archive, now: now)
-        let shelves = CompanionShelf.shelves(books: archive.books, pinned: pins.ids, knownPeople: Set(CompanionDirectory.ids))
+        content(index)
+        .background { ZStack { Theme.paper; PaperTexture().opacity(0.23) }.ignoresSafeArea() }
+        .foregroundStyle(Theme.ink)
+        .buttonStyle(.plain)
+        .diaryScreen(.home)
+        .onAppear(perform: refreshDay)
+        .task(id: phase == .active ? account : nil) { await refreshInvitations() }
+        .onChange(of: phase) { _, value in if value == .active { refreshDay() } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshDay() }
+        .confirmationDialog(lang("어느 일기를 열까요?", "どの日記を開きますか？", "Which diary would you like to open?"),
+                            isPresented: $choosing, titleVisibility: .visible) {
+            ForEach(Array(outings.enumerated()), id: \.element.id) { index, book in
+                Button(outingTitle(book, at: index)) {
+                    DiaryAnalytics.shared.action(.homeCalendarOpen)
+                    open(book.id)
+                }
+            }
+            if let day = outings.first?.calendarDate() {
+                Button(lang("이날의 새 일기", "この日の日記を追加", "New diary for this day")) {
+                    DiaryAnalytics.shared.action(.homeCalendarNew)
+                    newBook(day)
+                }
+            }
+            Button(lang("취소", "キャンセル", "Cancel"), role: .cancel) {
+                DiaryAnalytics.shared.action(.homeCalendarCancel)
+            }
+        }
+        .diaryDeleteConfirmation(lang: lang, removal: $removal, delete: delete)
+    }
+
+    private func content(_ index: DiaryHomeIndex) -> some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= 790
             let margin: CGFloat = wide ? 30 : (proxy.size.width < 360 ? 15 : 20)
             let width = min(wide ? 1000 : 530, max(1, proxy.size.width - margin * 2))
             let column = wide ? (width - 32) / 2 : width
             VStack(spacing: 0) {
-                header.frame(width: width)
+                header(width: width).frame(width: width)
                 ScrollView {
                     let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 32))
                                       : AnyLayout(VStackLayout(spacing: 23))
                     layout {
-                        VStack(spacing: 22) {
-                            TodayCard(lang: lang, now: now, book: index.today, width: column,
-                                      capture: capture, importToday: importToday, open: open)
-                            if !shelves.isEmpty {
-                                shortcuts(shelves)
-                            }
-                            shelf(index, width: column)
-                        }
-                        .frame(width: column)
+                        mainColumn(index, width: column)
                         VStack(spacing: 24) {
                             calendar
                             if let book = index.memory {
@@ -58,21 +88,43 @@ struct DiaryHome: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .background { ZStack { Theme.paper; PaperTexture().opacity(0.23) }.ignoresSafeArea() }
-        .foregroundStyle(Theme.ink)
-        .buttonStyle(.plain)
-        .onAppear(perform: refreshDay)
-        .onChange(of: phase) { _, value in if value == .active { refreshDay() } }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshDay() }
-        .confirmationDialog(lang("어느 일기를 열까요?", "どの日記を開きますか？"),
-                            isPresented: $choosing, titleVisibility: .visible) {
-            ForEach(Array(outings.enumerated()), id: \.element.id) { index, book in
-                Button(outingTitle(book, at: index)) { open(book.id) }
+    }
+
+    private func mainColumn(_ index: DiaryHomeIndex, width: CGFloat) -> some View {
+        let friends = archive.joinedFriends
+        let visibleIDs = Set(friends.keys)
+        let shelves = CompanionShelf.shelves(books: archive.books, pinned: pins.ids, knownPeople: visibleIDs)
+            .filter { visibleIDs.isSuperset(of: $0.group.people) }
+        return VStack(spacing: 22) {
+            invitationCards
+            TodayCard(lang: lang, now: now, book: index.today, width: width,
+                      capture: capture, importToday: importToday, open: open)
+            if !shelves.isEmpty {
+                shortcuts(shelves, friends: friends)
             }
-            if let day = outings.first?.calendarDate() {
-                Button(lang("이날의 새 일기", "この日の日記を追加")) { newBook(day) }
-            }
-            Button(lang("취소", "キャンセル"), role: .cancel) {}
+            shelf(index, width: width)
+        }
+        .frame(width: width)
+    }
+
+    @ViewBuilder private var invitationCards: some View {
+        if let uid = account, uid == feed.uid, feed.items.contains(where: { $0.kind == .inviteReceived }) {
+            DiaryInvitationCards(lang: lang, store: store, uid: uid, feed: feed, open: open)
+                .id(uid)
+        }
+    }
+
+    private func refreshInvitations() async {
+        guard phase == .active, let uid = account else { return }
+        var poll = 0
+        while !Task.isCancelled {
+            // Checking all the related albums costs more than an inbox lookup.
+            // Refresh history on arrival, then once per two minutes on the home screen.
+            await feed.refresh(store: store, includeHistory: poll.isMultiple(of: 4))
+            poll += 1
+            guard !Task.isCancelled, account == uid, phase == .active else { return }
+            await store.refreshPendingInvites(uid: uid)
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
     }
 
@@ -88,30 +140,75 @@ struct DiaryHome: View {
         now = date
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Brand()
+    private func header(width: CGFloat) -> some View {
+        let count = account == feed.uid ? feed.unreadCount : 0
+        return HStack(spacing: width < 355 ? 0 : 4) {
+            Brand().layoutPriority(1)
             Spacer(minLength: 2)
-            Button(action: sharing) {
+            Button {
+                DiaryAnalytics.shared.action(.homeActivity)
+                activity()
+            } label: {
+                Image(systemName: count > 0 ? "bell.fill" : "bell")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Theme.teal)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                    .overlay(alignment: .topTrailing) {
+                        if count > 0 {
+                            Text(String(count)).font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white).padding(.horizontal, 4)
+                                .frame(minWidth: 17, minHeight: 17)
+                                .background(Theme.coral, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.paper, lineWidth: 1.5))
+                                .offset(y: 2)
+                        }
+                    }
+            }
+            .accessibilityLabel(lang("알림", "お知らせ", "Notifications"))
+            .accessibilityValue(lang("읽지 않은 알림 \(count)개", "未読\(count)件", "\(count) unread"))
+            .accessibilityIdentifier("home.activity")
+            Button {
+                DiaryAnalytics.shared.action(.homeSharing)
+                sharing()
+            } label: {
                 Image(systemName: "person.2.badge.plus")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.teal)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel(lang("함께 쓰는 일기 만들기 또는 참여", "みんなの日記を作成・参加"))
+            .accessibilityLabel(lang("친구 초대 또는 링크로 참여", "友だちを招待・リンクで参加", "Invite friends or join by link"))
             .accessibilityIdentifier("home.sharing")
-            Button { newBook(.now) } label: {
-                Label(lang("새 일기", "新しい日記"), systemImage: "square.and.pencil")
-                    .font(.system(.subheadline, design: .rounded).weight(.bold))
-                    .lineLimit(1).minimumScaleFactor(0.76)
-                    .foregroundStyle(Theme.teal).frame(minHeight: 44)
+            Button {
+                DiaryAnalytics.shared.action(.homeNewDiary)
+                newBook(.now)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.and.pencil").font(.system(size: 20, weight: .semibold))
+                    if width >= 355 {
+                        Text(lang("새 일기", "新しい日記", "New diary"))
+                            .font(.system(.subheadline, design: .rounded).weight(.bold))
+                            .lineLimit(1).minimumScaleFactor(0.72)
+                    }
+                }
+                .foregroundStyle(Theme.teal).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
+            .accessibilityLabel(lang("새 일기", "新しい日記", "New diary"))
             .accessibilityIdentifier("home.new")
-            Button(action: settings) {
-                Image(systemName: "gearshape").font(.system(size: 20, weight: .medium))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            Button {
+                DiaryAnalytics.shared.action(.homeSettings)
+                settings()
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    if let avatar = avatars[0] {
+                        DiaryAvatarImage(avatar: avatar, size: 34)
+                        Image(systemName: "gearshape.fill").font(.system(size: 11, weight: .bold))
+                            .padding(2).background(Theme.paper, in: Circle()).offset(x: 3, y: 2)
+                    } else {
+                        Image(systemName: "gearshape").font(.system(size: 20, weight: .medium))
+                    }
+                }.frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel(lang("설정", "設定")).accessibilityIdentifier("home.settings")
+            .accessibilityLabel(lang("설정", "設定", "Settings")).accessibilityIdentifier("home.settings")
         }
         .frame(minHeight: 57)
     }
@@ -127,18 +224,22 @@ struct DiaryHome: View {
             }
     }
 
-    private func shortcuts(_ shelves: [CompanionShelf]) -> some View {
+    private func shortcuts(_ shelves: [CompanionShelf], friends: [Int: String]) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            heading(lang("친구별 사진첩", "友だち別アルバム"))
+            heading(lang("친구별 사진첩", "友だち別アルバム", "Albums by friend"))
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 9) {
                     ForEach(shelves) { shelf in
                         let pinned = pins.ids.contains(shelf.id)
-                        let name = shelf.group.title(lang)
-                        let count = lang("일기 \(shelf.books.count)권", "日記 \(shelf.books.count)冊")
-                        Button { library(shelf.group) } label: {
+                        let name = shelf.group.title(lang, friends: friends)
+                        let count = lang("일기 \(shelf.books.count)권", "日記 \(shelf.books.count)冊",
+                                         lang.count(shelf.books.count, "diary", "diaries"))
+                        Button {
+                            DiaryAnalytics.shared.action(.homeGroupOpen)
+                            library(shelf.group)
+                        } label: {
                             VStack(spacing: 4) {
-                                CompanionFaces(group: shelf.group)
+                                CompanionFaces(group: shelf.group, friends: friends)
                                 Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
                                 Text(count).font(.caption2.weight(.medium)).foregroundStyle(Theme.muted)
                             }
@@ -155,11 +256,14 @@ struct DiaryHome: View {
                             .fixedSize(horizontal: true, vertical: false)
                         }
                         .accessibilityLabel(name)
-                        .accessibilityValue(pinned ? lang("고정됨, ", "固定済み、") + count : count)
+                        .accessibilityValue(pinned ? lang("고정됨, ", "固定済み、", "Pinned, ") + count : count)
                         .accessibilityIdentifier("home.group." + shelf.id)
                         .contextMenu {
-                            Button { pins.toggle(shelf.group) } label: {
-                                Label(pinned ? lang("고정 해제", "固定を解除") : lang("홈에 고정", "ホームに固定"),
+                            Button {
+                                DiaryAnalytics.shared.action(pinned ? .homeGroupUnpin : .homeGroupPin)
+                                pins.toggle(shelf.group)
+                            } label: {
+                                Label(pinned ? lang("고정 해제", "固定を解除", "Unpin") : lang("홈에 고정", "ホームに固定", "Pin to Home"),
                                       systemImage: pinned ? "pin.slash" : "pin")
                             }
                         }
@@ -181,11 +285,14 @@ struct DiaryHome: View {
         let cardWidth = single ? width : (width - gap) / (multiple ? 2.18 : 2)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                heading(demo ? lang("예시 일기", "サンプル日記") : lang("최근 일기", "最近の日記"))
+                heading(demo ? lang("예시 일기", "サンプル日記", "Sample diaries") : lang("최근 일기", "最近の日記", "Recent diaries"))
                 Spacer()
-                Button { library(nil) } label: {
+                Button {
+                    DiaryAnalytics.shared.action(.homeLibrary)
+                    library(nil)
+                } label: {
                     HStack(spacing: 4) {
-                        Text(lang("사진첩 전체", "アルバム一覧"))
+                        Text(lang("사진첩 전체", "アルバム一覧", "All albums"))
                         Image(systemName: "chevron.right").font(.caption2.bold())
                     }
                     .font(.subheadline.bold()).foregroundStyle(Theme.teal).frame(minHeight: 44)
@@ -193,18 +300,13 @@ struct DiaryHome: View {
                 .accessibilityIdentifier("home.library")
             }
             if books.isEmpty {
-                Button(action: sharing) {
-                Image(systemName: "person.2.badge.plus")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Theme.teal)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel(lang("함께 쓰는 일기 만들기 또는 참여", "みんなの日記を作成・参加"))
-            .accessibilityIdentifier("home.sharing")
-            Button { newBook(.now) } label: {
+                Button {
+                    DiaryAnalytics.shared.action(.homeFirstDiary)
+                    newBook(.now)
+                } label: {
                     HStack(spacing: 14) {
                         StickerImage(kind: "flower").frame(width: 52, height: 52).rotationEffect(.degrees(-12))
-                        Text(lang("첫 번째 일기 만들기", "最初の日記を作る")).font(.headline)
+                        Text(lang("첫 번째 일기 만들기", "最初の日記を作る", "Create your first diary")).font(.headline)
                         Spacer()
                         Image(systemName: "plus")
                     }
@@ -216,15 +318,47 @@ struct DiaryHome: View {
                 .accessibilityIdentifier("home.first")
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: gap) {
+                    HStack(alignment: .top, spacing: gap) {
                         ForEach(Array(books.enumerated()), id: \.element.id) { i, item in
                             let book = item.localized(lang)
-                            Button { open(book.id) } label: {
+                            Button {
+                                DiaryAnalytics.shared.action(demo ? .homeSampleOpen : .homeRecentOpen)
+                                open(book.id)
+                            } label: {
                                 HomePrint(lang: lang, book: book, width: cardWidth, single: single, left: i.isMultiple(of: 2))
                             }
-                            .accessibilityLabel(book.title + ", " + book.calendarDate().formatted(.dateTime.year().month().day().locale(lang.locale)))
-                            .accessibilityValue(lang("사진 \(book.photos.count)장", "写真\(book.photos.count)枚"))
+                            .accessibilityLabel(book.cardAccessibilityTitle + ", " + book.calendarDate().formatted(.dateTime.year().month().day().locale(lang.locale)))
+                            .accessibilityValue(lang("사진 \(book.photos.count)장", "写真\(book.photos.count)枚",
+                                                     lang.count(book.photos.count, "photo")))
                             .accessibilityIdentifier((demo ? "home.sample." : "home.recent.") + String(i))
+                            .contextMenu {
+                                if !demo {
+                                    Button {
+                                        DiaryAnalytics.shared.action(.homeAlbumSettings)
+                                        albumSettings(book)
+                                    } label: {
+                                        Label(lang("앨범 설정", "アルバム設定", "Album settings"), systemImage: "gearshape")
+                                    }
+                                }
+                                if !demo && book.sharing == nil {
+                                    Button(role: .destructive) {
+                                        DiaryAnalytics.shared.action(.homeAlbumDelete)
+                                        removal = book
+                                    } label: {
+                                        Label(lang("일기 전체 삭제", "この日記をまるごと削除", "Delete entire diary"), systemImage: "trash")
+                                    }
+                                    .accessibilityIdentifier("home.delete")
+                                }
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if !demo {
+                                    AlbumSettingsButton(lang: lang, title: book.title) {
+                                        DiaryAnalytics.shared.action(.homeAlbumSettings)
+                                        albumSettings(book)
+                                    }
+                                    .accessibilityIdentifier("home.albumSettings.\(i)")
+                                }
+                            }
                         }
                     }
                     .scrollTargetLayout()
@@ -243,18 +377,24 @@ struct DiaryHome: View {
         let index = LibraryIndex(books: archive.books, month: month)
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                heading(lang("사진 달력", "写真カレンダー"))
+                heading(lang("사진 달력", "写真カレンダー", "Photo calendar"))
                 Spacer()
                 if !index.books.isEmpty {
-                    Text(lang("일기 \(index.books.count)권", "日記 \(index.books.count)冊"))
+                    Text(lang("일기 \(index.books.count)권", "日記 \(index.books.count)冊",
+                              lang.count(index.books.count, "diary", "diaries")))
                         .font(.subheadline.bold()).foregroundStyle(Theme.muted)
                 }
             }
             LibraryCalendar(lang: lang, index: index, month: $month, selected: .constant(nil)) { day, books in
                 switch books.count {
-                case 0: newBook(day)
-                case 1: open(books[0].id)
+                case 0:
+                    DiaryAnalytics.shared.action(.homeCalendarNew)
+                    newBook(day)
+                case 1:
+                    DiaryAnalytics.shared.action(.homeCalendarOpen)
+                    open(books[0].id)
                 default:
+                    DiaryAnalytics.shared.action(.homeCalendarChoose)
                     outings = books
                     choosing = true
                 }
@@ -265,8 +405,11 @@ struct DiaryHome: View {
     private func memory(_ book: DiaryBook) -> some View {
         let stamp = book.calendarDate().formatted(.dateTime.year().month().day().weekday().locale(lang.locale))
         return VStack(alignment: .leading, spacing: 14) {
-            heading(lang("지난 추억", "思い出をたどる"))
-            Button { open(book.id) } label: {
+            heading(lang("지난 추억", "思い出をたどる", "Memories"))
+            Button {
+                DiaryAnalytics.shared.action(.homeMemoryOpen)
+                open(book.id)
+            } label: {
                 HStack(spacing: 16) {
                     LibraryThumbnail(source: book.photos.last?.source)
                         .frame(width: 88, height: 86)
@@ -295,11 +438,12 @@ struct DiaryHome: View {
 
 struct CompanionFaces: View {
     let group: CompanionGroup
+    let friends: [Int: String]
 
     var body: some View {
         HStack(spacing: -9) {
             ForEach(group.people.prefix(3), id: \.self) { id in
-                AvatarView(person: id, size: 34)
+                AvatarView(person: id, size: 34, name: friends[id])
                     .overlay(Circle().stroke(.white, lineWidth: 2))
             }
             if group.people.count > 3 {
@@ -326,27 +470,34 @@ private struct TodayCard: View {
         let photoWidth = min(144, width * 0.32)
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(now.formatted(.dateTime.month(.defaultDigits).day().weekday(.wide).locale(lang.locale)))
+                Text(now.formatted(.dateTime.month(lang == .en ? .abbreviated : .defaultDigits)
+                    .day().weekday(.wide).locale(lang.locale)))
                     .font(.system(.subheadline, design: .rounded).weight(.bold))
                     .foregroundStyle(Theme.teal).lineLimit(1).minimumScaleFactor(0.75)
-                Text(book?.title ?? lang("오늘의 한 컷", "今日の一枚"))
+                Text(book?.title ?? lang("오늘의 한 컷", "今日の一枚", "Today’s photo"))
                     .font(.system(size: compact ? 23 : 28, weight: .heavy, design: .rounded))
                     .tracking(-0.7).lineLimit(2).minimumScaleFactor(0.8)
                     .accessibilityIdentifier("home.todayTitle")
                 HStack(spacing: compact ? 5 : 9) {
-                    Button(action: capture) {
+                    Button {
+                        DiaryAnalytics.shared.action(.homeCapture)
+                        capture()
+                    } label: {
                         CaptureLabel(lang: lang).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .buttonStyle(ActionPill()).accessibilityIdentifier("home.capture")
-                    .accessibilityHint(lang("오늘 일기에 바로 추가", "今日の日記に追加"))
+                    .accessibilityHint(lang("오늘 일기에 바로 추가", "今日の日記に追加", "Add to today’s diary"))
                     #if os(iOS)
-                    Button(action: importToday) {
+                    Button {
+                        DiaryAnalytics.shared.action(.homeImport)
+                        importToday()
+                    } label: {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(Theme.teal).frame(width: 44, height: 44)
                             .background(.white, in: Circle())
                     }
-                    .accessibilityLabel(lang("오늘 일기에 사진 추가", "今日の日記に写真を追加"))
+                    .accessibilityLabel(lang("오늘 일기에 사진 추가", "今日の日記に写真を追加", "Add a photo to today’s diary"))
                     .accessibilityIdentifier("home.import")
                     #endif
                 }
@@ -354,12 +505,18 @@ private struct TodayCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let book {
-                Button { open(book.id) } label: { collage(size: photoWidth) }
-                    .accessibilityLabel(lang("오늘 일기 열기", "今日の日記を開く") + ", " + book.title)
+                Button {
+                    DiaryAnalytics.shared.action(.homeTodayOpen)
+                    open(book.id)
+                } label: { collage(size: photoWidth) }
+                    .accessibilityLabel(lang("오늘 일기 열기", "今日の日記を開く", "Open today’s diary") + ", " + book.title)
                     .accessibilityIdentifier("home.today")
             } else {
-                Button(action: capture) { collage(size: photoWidth) }
-                    .accessibilityLabel(lang("오늘의 첫 사진 추가", "今日の最初の写真を追加"))
+                Button {
+                    DiaryAnalytics.shared.action(.homeFirstPhoto)
+                    capture()
+                } label: { collage(size: photoWidth) }
+                    .accessibilityLabel(lang("오늘의 첫 사진 추가", "今日の最初の写真を追加", "Add today’s first photo"))
                     .accessibilityIdentifier("home.firstPhoto")
             }
         }
@@ -416,8 +573,7 @@ private struct HomePrint: View {
     var body: some View {
         let height = min(148, max(100, width * (single ? 0.36 : 0.75)))
         let picks = covers
-        let stamp = book.calendarDate().formatted(.verbatim("\(year: .defaultDigits).\(month: .twoDigits).\(day: .twoDigits)",
-                                                          locale: lang.locale, timeZone: .current, calendar: .init(identifier: .gregorian)))
+        let stamp = book.dateStamp(lang)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 3) {
                 if picks.isEmpty {
@@ -431,7 +587,7 @@ private struct HomePrint: View {
             .frame(height: height)
             .overlay(alignment: .topLeading) {
                 if book.sharing != nil {
-                    Label(lang("공유", "共有"), systemImage: "person.2.fill")
+                    Label(lang("공유", "共有", "Shared"), systemImage: "person.2.fill")
                         .font(.caption2.bold()).foregroundStyle(.white)
                         .padding(.horizontal, 8).padding(.vertical, 5)
                         .background(Theme.teal, in: Capsule()).padding(6)
@@ -446,6 +602,9 @@ private struct HomePrint: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.title).font(.system(.subheadline, design: .rounded).weight(.bold))
                     .lineLimit(1).minimumScaleFactor(0.83)
+                if let place = book.displayPlace {
+                    DiaryPlaceCaption(place: place)
+                }
                 HStack(spacing: 3) {
                     Text(verbatim: stamp).font(.system(size: 11, weight: .semibold, design: .monospaced))
                     Spacer(minLength: 0)

@@ -3,25 +3,31 @@ import UniformTypeIdentifiers
 
 struct NoteSheet: View {
     let lang: Language
-    let people: [Int]
+    let book: DiaryBook
     let notes: [DiaryNote]
-    var shared = false
     var initialNote: UUID?
     var canAdd = true
     let save: (DiaryNote) -> Void
     let remove: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var author = 0
+    @State private var sampleAuthor = 0
+    var edits = DiaryFormEdits()
     @State private var words = ""
     @State private var editingID: UUID?
     @FocusState private var writing: Bool
+
+    // Only the sample diary lets the reader choose a fictional author.
+    private var author: Int {
+        if book.isSample { return sampleAuthor }
+        return notes.first(where: { $0.id == editingID })?.person ?? 0
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if people.count > 1 { authors }
-                    TextField(lang("이때 어떤 일이 있었어?", "このとき何があった？"), text: $words, axis: .vertical)
+                    if book.isSample && book.people.count > 1 { sampleAuthors }
+                    TextField(lang("이때 어떤 일이 있었어?", "このとき何があった？", "What happened here?"), text: edits.track($words, .noteInput), axis: .vertical)
                         .focused($writing)
                         .lineLimit(3...6)
                         .textFieldStyle(.plain).padding()
@@ -29,75 +35,82 @@ struct NoteSheet: View {
                         .onChange(of: words) { _, value in words = String(value.prefix(56)) }
                         .accessibilityIdentifier("note.body")
                     HStack {
-                        Text(lang("사진 없이도 남길 수 있어요", "写真がなくても書けます"))
+                        Text(lang("사진 없이도 남길 수 있어요", "写真がなくても書けます", "You can add a note without a photo."))
                         Spacer()
                         Text("\(words.count) / 56").monospacedDigit()
                     }.font(.footnote).foregroundStyle(Theme.muted)
                     Button {
+                        DiaryAnalytics.shared.action(editingID == nil ? .noteSubmit : .noteUpdateSubmit)
                         save(DiaryNote(id: editingID ?? UUID(), person: author, body: words.trimmingCharacters(in: .whitespacesAndNewlines)))
                     } label: {
-                        Text(editingID == nil ? lang("한마디 붙이기", "書き込む") : lang("수정 저장", "変更を保存"))
+                        Text(editingID == nil ? lang("한마디 붙이기", "書き込む", "Add note") : lang("수정 저장", "変更を保存", "Save changes"))
                             .frame(maxWidth: .infinity)
                     }.buttonStyle(ActionPill()).disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingID == nil && !canAdd))
                         .accessibilityIdentifier("note.submit")
                     ForEach(notes.reversed()) { note in
+                        let name = book.participantName(note.person, lang: lang)
                         Divider()
                         HStack {
-                            AvatarView(person: note.person, size: 25)
-                            Text(lang.name(note.person)).bold()
+                            AvatarView(person: note.person, size: 25, name: name)
+                            Text(name).bold()
                             Text(note.body).frame(maxWidth: .infinity, alignment: .leading)
-                            if !shared || note.person == 0 {
+                            if book.sharing == nil || note.person == 0 {
                                 Button {
+                                    DiaryAnalytics.shared.action(.noteSelectEdit)
                                     editingID = note.id
-                                    author = note.person
+                                    sampleAuthor = note.person
                                     words = note.body
                                     writing = true
                                 } label: {
                                     Image(systemName: "pencil").frame(width: 35, height: 35)
-                                }.buttonStyle(.plain).accessibilityLabel(lang("한마디 수정", "ひと言を編集"))
+                                }.buttonStyle(.plain).accessibilityLabel(lang("한마디 수정", "ひと言を編集", "Edit note"))
                                 Button(role: .destructive) {
+                                    DiaryAnalytics.shared.action(.noteDeleteTap)
                                     if editingID == note.id { editingID = nil; words = "" }
                                     remove(note.id)
                                 } label: {
                                     Image(systemName: "trash").frame(width: 35, height: 35)
-                                }.buttonStyle(.plain).accessibilityLabel(lang("한마디 삭제", "ひと言を削除"))
+                                }.buttonStyle(.plain).accessibilityLabel(lang("한마디 삭제", "ひと言を削除", "Delete note"))
                             }
                         }.font(.subheadline)
                     }
                 }.padding(20)
             }
             .background(Theme.paper)
-            .navigationTitle(lang("이때의 한마디", "このときのひと言"))
+            .navigationTitle(lang("이때의 한마디", "このときのひと言", "Notes"))
             .onAppear {
                 guard let note = notes.first(where: { $0.id == initialNote }),
-                      !shared || note.person == 0 else { return }
-                author = note.person
+                      book.sharing == nil || note.person == 0 else { return }
+                sampleAuthor = note.person
                 editingID = note.id
                 words = note.body
                 writing = true
             }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(lang("닫기", "閉じる")) { dismiss() } } }
-        }.diarySheet()
-    }
-
-    @ViewBuilder private var authors: some View {
-        if people.count > 4 {
-            ScrollView(.horizontal) { authorButtons.padding(1) }
-                .scrollIndicators(.hidden)
-        } else {
-            authorButtons
-        }
-    }
-
-    private var authorButtons: some View {
-        HStack {
-            ForEach(people, id: \.self) { id in
-                Button { author = id } label: {
-                    VStack(spacing: 6) {
-                        AvatarView(person: id, size: 32)
-                        Text(lang.name(id)).font(.caption.bold()).lineLimit(1)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(lang("닫기", "閉じる", "Close")) {
+                        DiaryAnalytics.shared.action(.noteClose)
+                        dismiss()
                     }
-                    .frame(minWidth: people.count > 4 ? 60 : 0, maxWidth: people.count > 4 ? 106 : .infinity)
+                }
+            }
+        }.diarySheet()
+        .diaryScreen(.noteEditor)
+    }
+
+    private var sampleAuthors: some View {
+        HStack {
+            ForEach(book.people, id: \.self) { id in
+                let name = book.participantName(id, lang: lang)
+                Button {
+                    if sampleAuthor != id { DiaryAnalytics.shared.action(.noteSampleAuthor) }
+                    sampleAuthor = id
+                } label: {
+                    VStack(spacing: 6) {
+                        AvatarView(person: id, size: 32, name: name)
+                        Text(name).font(.caption.bold()).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
                     .padding(9)
                     .background(author == id ? Theme.linen : .white, in: RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(author == id ? Theme.teal : .clear))
@@ -113,15 +126,41 @@ private struct DiaryJPEG: Transferable {
 
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .jpeg) { try PhotoFiles.storedJPEG($0.source) }
-            .suggestedFileName("aimasho-photo.jpg")
+            .suggestedFileName("\(Brand.name)-photo.jpg")
+    }
+}
+
+extension View {
+    func photoDeleteConfirmation(lang: Language, shared: Bool, isPresented: Binding<Bool>,
+                                 remove: @escaping () -> Void) -> some View {
+        alert(lang("일기에서 이 사진을 삭제할까요?", "日記からこの写真を削除しますか？", "Delete this photo from the diary?"), isPresented: isPresented) {
+            Button(lang("삭제", "削除", "Delete"), role: .destructive) {
+                DiaryAnalytics.shared.action(.photoDeleteConfirm)
+                remove()
+            }
+            .accessibilityIdentifier("photo.delete.confirm")
+            Button(lang("취소", "キャンセル", "Cancel"), role: .cancel) {
+                DiaryAnalytics.shared.action(.photoDeleteCancel)
+            }
+            .accessibilityIdentifier("photo.delete.cancel")
+        } message: {
+            Text(shared
+                 ? lang("모든 참여자의 일기에서 삭제돼요. 기기의 사진 앱에 저장된 사진은 그대로 남아요.",
+                        "参加者全員の日記から削除されます。端末の写真アプリに保存した写真は残ります。",
+                        "This removes the photo from everyone’s diary. Copies in Photos will stay there.")
+                 : lang("사진 앱에 저장된 원본은 그대로 남아요. 일기에만 있는 사진은 복구할 수 없어요.",
+                        "写真アプリの元の写真は残ります。日記にしかない写真は復元できません。",
+                        "Originals in Photos will stay there. If this diary holds the only copy, you can’t recover it."))
+        }
     }
 }
 
 struct DetailSheet: View {
     let lang: Language
+    let book: DiaryBook
     let photo: DiaryPhoto
-    var shared = false
-    private var editable: Bool { !shared || photo.person == 0 }
+    private var editable: Bool { book.canEditPhoto(photo) }
+    @Binding var place: String
     let pick: () -> Void
     let retime: (Int) -> Void
     let remove: () -> Void
@@ -133,77 +172,115 @@ struct DetailSheet: View {
         Binding(get: {
             Date(timeIntervalSinceReferenceDate: Double((proposedMinute ?? photo.minute) * 60))
         }, set: {
-            proposedMinute = (Int($0.timeIntervalSinceReferenceDate / 60) % 1440 + 1440) % 1440
+            let minute = (Int($0.timeIntervalSinceReferenceDate / 60) % 1440 + 1440) % 1440
+            // A single spin can produce many intermediate DatePicker updates.
+            if proposedMinute == nil {
+                guard minute != photo.minute else { return }
+                DiaryAnalytics.shared.action(.photoTimeEdit)
+            }
+            proposedMinute = minute
         })
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                Spacer()
+            VStack(spacing: 12) {
                 (PhotoFiles.image(photo.source) ?? Image(systemName: "photo"))
                     .resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack {
-                    AvatarView(person: photo.person, size: 29)
-                    Text(lang.name(photo.person)).bold()
+                    let name = book.participantName(photo.person, lang: lang)
+                    AvatarView(person: photo.person, size: 29, name: name)
+                    Text(name).bold().lineLimit(1).minimumScaleFactor(0.8)
                     if editable {
-                        DatePicker(lang("촬영 시각", "撮影時刻"), selection: clock, displayedComponents: .hourAndMinute)
+                        DatePicker(lang("촬영 시각", "撮影時刻", "Time taken"), selection: clock, displayedComponents: .hourAndMinute)
                             .labelsHidden().environment(\.timeZone, .gmt)
                             .accessibilityIdentifier("photo.clock")
                     } else { Text(photo.time).monospacedDigit() }
                     Spacer()
                     if photo.source.hasSuffix(".jpg"), let preview = PhotoFiles.preview(photo.source) {
                         ShareLink(item: DiaryJPEG(source: photo.source),
-                                  preview: SharePreview("aimasho", image: preview)) {
+                                  preview: SharePreview(Text(verbatim: Brand.name), image: preview)) {
                             Image(systemName: "square.and.arrow.up").frame(width: 42, height: 44)
                         }
-                        .accessibilityLabel(lang("사진 한 장 내보내기", "写真を一枚書き出す"))
+                        .accessibilityLabel(lang("사진 한 장 내보내기", "写真を一枚書き出す", "Export photo"))
                         .accessibilityIdentifier("photo.share")
-                    }
-                    if editable {
-                        Button(role: .destructive) { removing = true } label: {
-                            Image(systemName: "trash").frame(width: 40, height: 40)
-                        }.accessibilityLabel(lang("사진 삭제", "写真を削除"))
+                        .simultaneousGesture(TapGesture().onEnded { DiaryAnalytics.shared.action(.photoShareTap) })
                     }
                 }
-                Spacer()
+                if editable || !place.isEmpty {
+                    DiaryPlaceField(lang: lang, place: $place, shared: book.sharing != nil, editable: editable,
+                                    title: lang("사진 장소", "写真の場所", "Photo location"))
+                        .accessibilityIdentifier("detail.place")
+                }
                 if let proposedMinute, proposedMinute != photo.minute {
                     Text(lang("사진만 새 시각으로 이동해요. 한마디와 스티커는 원래 페이지에 남아요.",
-                              "写真だけ移動します。ひと言とシールは元のページに残ります。"))
+                              "写真だけ移動します。ひと言とシールは元のページに残ります。",
+                              "Only the photo moves to the new time. Notes and stickers stay on the original page."))
                         .font(.footnote).foregroundStyle(Theme.muted)
-                    Button { retime(proposedMinute) } label: {
-                        Label(lang("시각 변경", "時刻を変更"), systemImage: "clock").frame(maxWidth: .infinity)
+                    Button {
+                        DiaryAnalytics.shared.action(.photoRetimeSubmit)
+                        retime(proposedMinute)
+                    } label: {
+                        Label(lang("시각 변경", "時刻を変更", "Change time"), systemImage: "clock").frame(maxWidth: .infinity)
                     }.buttonStyle(ActionPill(tint: Theme.teal))
                 } else {
-                    Button(action: pick) {
-                        Label(photo.isPick ? lang("별표 떼기", "星を外す") : lang("별표 붙이기", "星をつける"),
+                    Button {
+                        DiaryAnalytics.shared.action(.photoStarTap)
+                        pick()
+                    } label: {
+                        Label(photo.isPick ? lang("별표 떼기", "星を外す", "Remove star") : lang("별표 붙이기", "星をつける", "Add star"),
                               systemImage: photo.isPick ? "star.slash" : "star.fill").frame(maxWidth: .infinity)
                     }.buttonStyle(ActionPill(tint: Theme.teal))
                 }
+                if editable {
+                    Button(role: .destructive) {
+                        DiaryAnalytics.shared.action(.photoDetailDeleteTap)
+                        removing = true
+                    } label: {
+                        Label(lang("사진 삭제", "写真を削除", "Delete photo"), systemImage: "trash")
+                            .font(.subheadline.bold())
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Theme.coral.opacity(0.08), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(red: 0.72, green: 0.17, blue: 0.12))
+                    .accessibilityIdentifier("photo.delete")
+                    .photoDeleteConfirmation(lang: lang, shared: book.sharing != nil,
+                                             isPresented: $removing, remove: remove)
+                } else {
+                    Text(lang("사진을 올린 사람만 장소를 바꾸거나 사진을 삭제할 수 있어요.",
+                              "場所を変更したり写真を削除したりできるのは投稿した人だけです。",
+                              "Only the person who added this photo can change its place or delete it."))
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                }
             }
             .padding(20).background(Theme.paper)
-            .navigationTitle(lang("사진 보기", "写真を見る"))
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(lang("닫기", "閉じる")) { dismiss() } } }
-            .confirmationDialog(lang("일기에서 지울까요?", "日記から削除しますか？"), isPresented: $removing, titleVisibility: .visible) {
-                Button(lang("삭제", "削除"), role: .destructive, action: remove)
-                Button(lang("취소", "キャンセル"), role: .cancel) { }
-            } message: {
-                Text(shared ? lang("모든 참여자의 일기에서 이 사진이 사라져요.", "参加者全員の日記からこの写真が消えます。")
-                     : lang("앱에서 찍은 사진은 다른 곳에 저장하지 않았다면 복구할 수 없어요.",
-                          "アプリで撮った写真は、他に保存していない場合は復元できません。"))
+            .navigationTitle(lang("사진 보기", "写真を見る", "Photo"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(lang("닫기", "閉じる", "Close")) {
+                        DiaryAnalytics.shared.action(.photoDetailClose)
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("detail.close")
+                }
             }
         }.diarySheet()
+        .diaryScreen(.photoDetail)
     }
 }
 
 struct SettingsSheet: View {
     @ObservedObject var store: DiaryStore
-    @AppStorage("diary.contactsRevision", store: .diaryPreferences) private var contactsRevision = 0
-    @State private var editingFriend: Int?
-    @State private var showingNameEditor = false
-    @State private var draftName = ""
+    @AppStorage("diary.sharing.nickname", store: .diaryPreferences) private var myName = ""
+    @State private var editingName = false
+    var edits = DiaryFormEdits()
     let lang: Language
-    let toggle: () -> Void
+    let selectLanguage: (Language) -> Void
+    let invite: () -> Void
+    let openAlbum: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -212,92 +289,249 @@ struct SettingsSheet: View {
                 #if os(iOS)
                 AppleAccountSection(store: store, lang: lang)
                 #endif
-                Section(lang("언어", "言語")) {
-                    Button(lang("日本語로 전환", "한국어 に切り替える"), action: toggle)
+                Section {
+                    LanguagePicker(lang: lang, select: selectLanguage)
                         .accessibilityIdentifier("settings.language")
                 }
                 Section {
-                    ForEach(CompanionDirectory.ids, id: \.self) { id in
-                        Button { editName(id) } label: {
-                            HStack {
-                                AvatarView(person: id)
-                                Text(lang.name(id))
-                                Spacer()
-                                Image(systemName: "pencil").foregroundStyle(Theme.teal)
-                            }
-                            .contentShape(Rectangle()).frame(minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("settings.friend.\(id)")
-                    }
-                    .id(contactsRevision)
-                    Button { editName(nil) } label: {
-                        Label(lang("친구 이름 추가", "友だちの名前を追加"), systemImage: "person.badge.plus")
-                    }
-                    .accessibilityIdentifier("settings.addFriend")
-                } header: { Text(lang("친구 별명", "友だちの名前")) }
-                footer: { Text(lang("이 기기에만 저장해요. 이름을 바꾸면 이전 일기에도 반영돼요.", "この端末だけに保存します。名前の変更は過去の日記にも反映されます。")) }
-                Section(lang("일기 쓰는 방법", "日記の使い方")) {
                     #if os(iOS)
-                    Text(lang("지금 찍기를 누르면 오늘 일기에 바로 붙어요. 오늘 일기가 여러 권이라면 열어 둔 일기에, 다른 날을 보고 있다면 가장 최근에 만든 오늘 일기에 저장해요.",
-                              "「今撮る」で今日の日記に貼ります。今日の日記が複数あるときは開いているものを優先し、別の日を見ているときは今日の最新の一冊に保存します。"))
+                    if let account = store.appleAccount {
+                        Button {
+                            DiaryAnalytics.shared.action(.settingsEditProfile)
+                            editingName = true
+                        } label: {
+                            HStack {
+                                AvatarView(person: 0, size: 42)
+                                Text(store.profileName ?? lang("이름 설정", "名前を設定", "Set your name"))
+                                Spacer()
+                                Image(systemName: "pencil")
+                            }
+                        }
+                        .accessibilityIdentifier("settings.editName")
+                        .disabled(account.needsLogin || store.accountBusy)
+                        .sheet(isPresented: $editingName) {
+                            DiaryProfileEditor(store: store, lang: lang, uid: account.uid, editing: true,
+                                               done: { editingName = false }, cancel: { editingName = false })
+                        }
+                    } else { guestProfile }
+                    #else
+                    guestProfile
                     #endif
-                    Text(lang("지난 기록은 사진첩에서 날짜를 골라 만들어요. 시간을 누르거나 사진을 옆으로 밀어보세요. 제목을 누르면 장면 이름을 바꿀 수 있어요.",
-                              "過去の日記はアルバムで日付を選んで作ります。時刻を押すか写真を横にスワイプ。見出しを押すとタイトルを変更できます。"))
-                    Text(lang("별은 몇 장이든 붙일 수 있어요. 리캡에서 사진을 네 장까지 고르고 제목과 한마디를 넣을지 정하세요.",
-                              "星はいくつでも付けられます。振り返りで写真を4枚まで選び、タイトルやひと言を入れるか決められます。"))
+                } header: {
+                    Text(lang("내 프로필", "自分のプロフィール", "My profile"))
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(lang("친구를 초대하거나 초대에 응할 때 이 이름을 사용해요. 아이콘은 이미 참여한 일기에도 표시돼요.",
+                                  "この名前はこれから作成・参加する日記で使います。アイコンは今までの日記にも表示されます。",
+                                  "Your name is used in diaries you create or join from now on. Your picture also updates in existing shared diaries."))
+                        if store.avatarPending {
+                            Label(lang("아이콘을 기기에 저장했어요. 동기화 대기 중입니다.", "アイコンは端末に保存され、同期待ちです。",
+                                       "Profile picture saved on this device. Waiting to sync."),
+                                  systemImage: "icloud.and.arrow.up")
+                                .accessibilityIdentifier("settings.avatarPending")
+                        }
+                    }
                 }
-                Section(lang("기기 내 저장", "この端末に保存")) {
-                    Text(lang("개인 일기는 이 기기에만 저장돼요. 공동 일기는 참여자와 동기화돼요. 앱에서 찍은 사진은 사진 보관함에 자동으로 복사되지 않아요. 앱을 지우면 개인 일기도 지워져요.",
-                              "個人の日記はこの端末だけに保存し、みんなの日記は参加者と同期します。アプリ内で撮った写真は写真ライブラリに自動保存されません。アプリを削除すると個人の日記も消えます。"))
+                let friends = store.visibleArchive.joinedFriends
+                Section {
+                    let title = lang("친구 목록", "友達一覧", "Friends")
+                    let count = lang("\(friends.count)명", "\(friends.count)人", "\(friends.count)")
+                    NavigationLink {
+                        FriendsList(store: store, lang: lang, invite: invite, openAlbum: openAlbum)
+                            .navigationTitle(title)
+                    } label: {
+                        HStack {
+                            Label(title, systemImage: "person.2")
+                            Spacer()
+                            CompanionFaces(group: CompanionGroup(Array(friends.keys.sorted().prefix(3))), friends: friends)
+                            Text(count).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    .accessibilityLabel(title)
+                    .accessibilityValue(count)
+                    .accessibilityIdentifier("settings.friends")
+                    .simultaneousGesture(TapGesture().onEnded { DiaryAnalytics.shared.action(.settingsFriendsTap) })
+                    Button {
+                        DiaryAnalytics.shared.action(.settingsInvite)
+                        invite()
+                    } label: {
+                        Label(lang("친구 초대", "友だちを招待", "Invite friends"), systemImage: "person.badge.plus")
+                    }
+                    .accessibilityIdentifier("settings.inviteFriend")
                 }
+                #if os(iOS)
+                DiaryNotificationSettings(store: store, lang: lang)
+                if DiaryAnalytics.shared.isAvailable {
+                    Section { DiaryPrivacyButton(lang: lang) }
+                }
+                #endif
             }
             .formStyle(.grouped)
-            .navigationTitle(lang("일기 설정", "日記の設定"))
-            .interactiveDismissDisabled(store.accountBusy)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(lang("완료", "完了")) { dismiss() }.disabled(store.accountBusy) } }
-            .navigationDestination(isPresented: $showingNameEditor) { nameEditor }
+            .diaryScreen(.settings)
+            .navigationTitle(lang("일기 설정", "日記の設定", "Diary settings"))
+            .onChange(of: store.appleAccount) { _, _ in editingName = false }
+            .interactiveDismissDisabled(store.accountBusy && !store.restoringBooks)
+            .toolbar { ToolbarItem(placement: .confirmationAction) {
+                Button(lang("완료", "完了", "Done")) {
+                    DiaryAnalytics.shared.action(.settingsDone)
+                    dismiss()
+                }
+                .disabled(store.accountBusy && !store.restoringBooks)
+                .accessibilityIdentifier("settings.done")
+            } }
         }.diarySheet()
     }
 
-    private var nameEditor: some View {
-        Form {
-            Section {
-                HStack {
-                    if let editingFriend { AvatarView(person: editingFriend) }
-                    TextField(lang("친구 별명", "友だちの名前"), text: $draftName)
-                        .accessibilityIdentifier("settings.friendName")
-                }
-            } footer: {
-                Text(duplicate ? lang("이미 등록된 이름이에요.", "すでに登録された名前です。")
-                     : lang("12자 이내로 입력해 주세요.", "12文字以内で入力してください。"))
+    @ViewBuilder private var guestProfile: some View {
+        Button {
+            DiaryAnalytics.shared.action(.settingsEditAvatar)
+            editingName = true
+        } label: {
+            HStack {
+                AvatarView(person: 0, size: 42)
+                Text(lang("내 아이콘 변경", "アイコンを変更", "Change profile picture"))
+                Spacer()
+                Image(systemName: "pencil")
             }
+        }.accessibilityIdentifier("settings.editAvatar")
+        .sheet(isPresented: $editingName) {
+            GuestAvatarEditor(lang: lang, store: store)
         }
-        .formStyle(.grouped)
-        .navigationTitle(editingFriend == nil ? lang("친구 이름 추가", "友だちの名前を追加") : lang("이름 변경", "名前を変更"))
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(lang("저장", "保存")) {
-                    if let editingFriend {
-                        showingNameEditor = !CompanionDirectory.rename(editingFriend, to: draftName, lang: lang)
-                    } else if CompanionDirectory.add(draftName, lang: lang) != nil {
-                        showingNameEditor = false
+        TextField(lang("내 이름 · 12자 이내", "自分の名前・12文字以内", "Your name · Up to 12 characters"),
+                  text: edits.track($myName, .settingsEditGuestName))
+            .onChange(of: myName) { _, value in
+                if value.count > CompanionDirectory.nameLimit {
+                    myName = String(value.prefix(CompanionDirectory.nameLimit))
+                }
+            }
+            .accessibilityIdentifier("settings.myName")
+    }
+}
+
+private struct FriendsList: View {
+    @ObservedObject var store: DiaryStore
+    let lang: Language
+    let invite: () -> Void
+    let openAlbum: (Int) -> Void
+
+    var body: some View {
+        let archive = store.visibleArchive
+        let friends = archive.joinedFriends
+        Group {
+            if friends.isEmpty {
+                VStack(spacing: 14) {
+                    StickerImage(kind: "heart").frame(width: 64, height: 64).accessibilityHidden(true)
+                    Text(lang("아직 친구가 없어요", "まだ友だちがいません", "No friends yet"))
+                        .font(.title3.bold()).accessibilityIdentifier("friends.empty")
+                    Text(lang("초대 링크로 같은 일기에 참여하면\n여기에 친구가 표시돼요.",
+                              "招待リンクから同じ日記に参加すると、\nここに友だちが表示されます。",
+                              "Friends appear here when you join the same diary using an invite link."))
+                        .font(.subheadline).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    inviteButton.buttonStyle(ActionPill(tint: Theme.teal)).padding(.top, 6)
+                }
+                .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                let shelves = CompanionShelf.shelves(books: archive.books, pinned: [])
+                List {
+                    ForEach(shelves) { shelf in
+                        if shelf.group.people.count == 1, let id = shelf.group.people.first, let name = friends[id] {
+                            friendRow(id: id, name: name, books: shelf.books)
+                        }
                     }
                 }
-                .disabled(CompanionDirectory.normalized(draftName).isEmpty || duplicate || draftName.count > CompanionDirectory.nameLimit)
-                .accessibilityIdentifier("settings.saveFriend")
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .toolbar { ToolbarItem(placement: .primaryAction) { inviteButton } }
             }
         }
+        .background(Theme.paper)
+        .diaryScreen(.friends)
     }
 
-    private var duplicate: Bool {
-        guard let id = CompanionDirectory.matching(draftName, lang: lang) else { return false }
-        return id != editingFriend
+    private var inviteButton: some View {
+        Button {
+            DiaryAnalytics.shared.action(.friendsInvite)
+            invite()
+        } label: {
+            Label(lang("친구 초대", "友だちを招待", "Invite friends"), systemImage: "person.badge.plus")
+        }.accessibilityIdentifier("friends.invite")
     }
 
-    private func editName(_ id: Int?) {
-        editingFriend = id
-        draftName = id.map(lang.name) ?? ""
-        showingNameEditor = true
+    private func friendRow(id: Int, name: String, books: [DiaryBook]) -> some View {
+        let count = lang("일기 \(books.count)권", "日記 \(books.count)冊",
+                         lang.count(books.count, "diary", "diaries"))
+        let title = books.first { $0.sharing != nil }?.title
+        return Button {
+            DiaryAnalytics.shared.action(.friendsOpenAlbum)
+            openAlbum(id)
+        } label: {
+            HStack(spacing: 12) {
+                AvatarView(person: id, size: 46, name: name)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(name).font(.headline).foregroundStyle(Theme.ink)
+                    if let title { Text(title).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+                Text(count).font(.subheadline).foregroundStyle(Theme.teal)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Theme.muted)
+            }
+            .padding(.vertical, 6).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.clear)
+        .accessibilityLabel(name)
+        .accessibilityValue([title, count].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint(lang("이 친구의 사진첩 열기", "この友だちのアルバムを開く", "Open this friend’s album"))
+        .accessibilityIdentifier("settings.member.\(id)")
+    }
+}
+
+private struct GuestAvatarEditor: View {
+    let lang: Language
+    @ObservedObject var store: DiaryStore
+    @State private var draft: DiaryAvatar?
+    @State private var initialAvatar: DiaryAvatar?
+    @State private var loading = false
+    @Environment(\.dismiss) private var dismiss
+    private let uid: String?
+
+    init(lang: Language, store: DiaryStore) {
+        self.lang = lang
+        self.store = store
+        uid = store.avatarOwnerID
+        _draft = State(initialValue: store.avatars[0])
+        _initialAvatar = State(initialValue: store.avatars[0])
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                DiaryAvatarPicker(lang: lang, selection: $draft, loading: $loading)
+                    .frame(maxWidth: 460).padding(22)
+            }
+            .background(Theme.paper)
+            .navigationTitle(lang("내 아이콘", "自分のアイコン", "Profile picture"))
+            .onChange(of: store.avatars[0]) { _, latest in
+                guard !loading, draft == initialAvatar else { return }
+                initialAvatar = latest
+                draft = latest
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(lang("취소", "キャンセル", "Cancel")) {
+                        DiaryAnalytics.shared.action(.guestAvatarCancel)
+                        dismiss()
+                    }.accessibilityIdentifier("avatar.cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(lang("저장", "保存", "Save")) {
+                        DiaryAnalytics.shared.action(.guestAvatarSave)
+                        if draft != initialAvatar { store.chooseAvatar(draft, uid: uid) }
+                        dismiss()
+                    }.disabled(loading).accessibilityIdentifier("avatar.save")
+                }
+            }
+        }.diarySheet()
+        .diaryScreen(.guestAvatar)
     }
 }

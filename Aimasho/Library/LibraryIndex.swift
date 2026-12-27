@@ -1,5 +1,9 @@
 import Foundation
 
+private extension DiaryBook {
+    var albumPeople: [Int] { people + (sharing?.pendingPeople ?? []) }
+}
+
 /// A friend's shelf includes every outing with them. A group is an exact set of companions.
 struct CompanionGroup: Hashable, Identifiable {
     let people: [Int]
@@ -11,8 +15,8 @@ struct CompanionGroup: Hashable, Identifiable {
 
     func matches(_ book: DiaryBook) -> Bool {
         guard !book.isSample, let first = people.first else { return false }
-        if people.count == 1 { return book.people.contains(first) }
-        return self == CompanionGroup(book.people)
+        if people.count == 1 { return book.albumPeople.contains(first) }
+        return self == CompanionGroup(book.albumPeople)
     }
 }
 
@@ -31,7 +35,7 @@ struct CompanionShelf: Identifiable {
         }
         let ordered = books.filter { !$0.isSample }.sorted { $0.calendarDate() > $1.calendarDate() }
         for book in ordered {
-            let group = CompanionGroup(book.people)
+            let group = CompanionGroup(book.albumPeople)
             for person in group.people {
                 grouped[CompanionGroup([person]), default: []].append(book)
             }
@@ -63,12 +67,15 @@ struct LibraryIndex {
          friend: Int = 0, group: CompanionGroup? = nil, calendar: Calendar = Calendar(identifier: .gregorian)) {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matching = books.filter { book in
-            guard friend == 0 || book.people.contains(friend) else { return false }
+            guard friend == 0 || book.albumPeople.contains(friend) else { return false }
             if let group, !group.matches(book) { return false }
             if let month, !calendar.isDate(book.calendarDate(in: calendar), equalTo: month, toGranularity: .month) { return false }
             return text.isEmpty || book.title.localizedCaseInsensitiveContains(text)
+                || book.displayPlace?.localizedStandardContains(text) == true
+                || book.photos.contains { $0.place?.localizedStandardContains(text) == true }
                 || book.scenes.values.contains { scene in
                     scene.title.localizedCaseInsensitiveContains(text)
+                        || scene.pagePlaces?.values.contains { $0.localizedStandardContains(text) } == true
                         || scene.notes.contains { $0.body.localizedCaseInsensitiveContains(text) }
                 }
         }.sorted { $0.calendarDate(in: calendar) > $1.calendarDate(in: calendar) }
@@ -93,6 +100,8 @@ struct LibraryIndex {
 }
 
 extension DiaryBook {
+    var displayPlace: String? { DiaryPlace.normalized(place) }
+
     var creditedPeople: Set<Int> {
         var ids = Set(photos.map(\.person))
         for scene in scenes.values { ids.formUnion(scene.notes.map(\.person)) }

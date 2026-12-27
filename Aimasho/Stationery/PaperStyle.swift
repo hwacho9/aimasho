@@ -5,10 +5,10 @@ enum PaperStyle: String, CaseIterable {
 
     func name(_ lang: Language) -> String {
         switch self {
-        case .classic: lang("소다 모눈", "ソーダ方眼")
-        case .blossom: lang("벚꽃 줄노트", "桜の横罫")
-        case .meadow: lang("풀잎 도트", "若葉ドット")
-        case .dusk: lang("저녁별", "宵の星")
+        case .classic: lang("소다 모눈", "ソーダ方眼", "Soda grid")
+        case .blossom: lang("벚꽃 줄노트", "桜の横罫", "Cherry lines")
+        case .meadow: lang("풀잎 도트", "若葉ドット", "Meadow dots")
+        case .dusk: lang("저녁별", "宵の星", "Evening stars")
         }
     }
 

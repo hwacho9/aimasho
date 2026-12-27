@@ -103,7 +103,7 @@ struct PrintRecipe: Equatable {
         let scene = book.scene(at: hour)
         let photos = book.pagePhotos(at: hour, page: page)
         let notes = includeNote ? book.pageNotes(at: hour, page: page).map(PrintedNote.init) : []
-        let heading = includeTitle && !scene.title.isEmpty ? scene.title : lang("이 순간", "この瞬間")
+        let heading = includeTitle && !scene.title.isEmpty ? scene.title : lang("이 순간", "この瞬間", "This moment")
         return PrintRecipe(title: includeTitle ? book.title : "", date: day(book.calendarDate()),
                            sources: photos.map(\.source), times: photos.map(\.time),
                            layout: .page(book.paperStyle, heading, scene.stickers, notes))
@@ -112,7 +112,7 @@ struct PrintRecipe: Equatable {
     @MainActor
     func render() async -> PrintedPNG? {
         guard (1...layout.capacity).contains(sources.count), !Task.isCancelled else { return nil }
-        let images = sources.compactMap { PhotoFiles.image($0) }
+        let images = sources.compactMap { PhotoFiles.raster($0) }
         guard images.count == sources.count else { return nil }
         let renderer = ImageRenderer(content: printView(images)
             .environment(\.colorScheme, .light)
@@ -124,7 +124,7 @@ struct PrintRecipe: Equatable {
         case .story: "recap"
         case .page: times[0].replacingOccurrences(of: ":", with: "")
         }
-        return await Self.encode(image, filename: "aimasho-\(date)-\(suffix)")
+        return await Self.encode(image, filename: "\(Brand.name)-\(date)-\(suffix)")
     }
 
     // Compress the final raster off the main actor. Share and save use the same bytes as the preview.
@@ -139,7 +139,7 @@ struct PrintRecipe: Equatable {
     }
 
     @MainActor @ViewBuilder
-    private func printView(_ images: [Image]) -> some View {
+    private func printView(_ images: [CGImage]) -> some View {
         switch layout {
         case let .page(style, heading, stickers, notes):
             DiaryPagePrint(style: style, title: title, date: date, heading: heading, stickers: stickers,
@@ -156,7 +156,7 @@ private struct RecapPrint: View {
     let title: String
     let date: String
     let frame: PrintRecipe.Frame
-    let images: [Image]
+    let images: [CGImage]
     let times: [String]
     let note: String
 
@@ -234,11 +234,11 @@ private struct RecapPrint: View {
     private func framed(_ i: Int) -> some View {
         let rect = slot(i)
         let pad: CGFloat = film ? 0 : 6
+        let photo = FittedPhoto(images[i], width: rect.width - 2 * pad,
+                                height: rect.height - pad - 24, minimumWidth: 112)
         let angle = (i.isMultiple(of: 2) ? -1.0 : 1) * (rect.width > 200 ? 1.2 : 2.3)
         return VStack(spacing: 0) {
-            images[i].resizable().scaledToFill()
-                .frame(width: rect.width - 2 * pad, height: rect.height - pad - 24)
-                .clipped()
+            photo
             HStack {
                 Text(verbatim: times[i])
                     .foregroundStyle(film ? accent : Theme.teal)
@@ -247,7 +247,7 @@ private struct RecapPrint: View {
                     .foregroundStyle(film ? ink : accent)
             }
             .font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(0.7)
-            .padding(.horizontal, 5).frame(width: rect.width - 2 * pad, height: 24)
+            .padding(.horizontal, 5).frame(width: photo.size.width, height: 24)
         }
         .padding(.horizontal, pad).padding(.top, pad)
         .background(film ? Color.clear : .white)
@@ -270,7 +270,7 @@ private struct RecapPrint: View {
                     .frame(width: 304, height: 34, alignment: .leading)
             }
             HStack {
-                Text(verbatim: "aimasho")
+                Text(verbatim: Brand.name)
                     .font(.system(size: 17, weight: .heavy, design: .rounded)).tracking(-0.8)
                 Spacer()
                 if film {
@@ -305,7 +305,7 @@ private struct DiaryPagePrint: View {
     let heading: String
     let stickers: [DiarySticker]
     let notes: [DiaryNote]
-    let images: [Image]
+    let images: [CGImage]
     let times: [String]
     private var noteSpace: CGFloat { notes.isEmpty ? 0 : 42 }
     private var area: CGRect {
@@ -314,18 +314,18 @@ private struct DiaryPagePrint: View {
 
     private func snapshot(_ index: Int) -> some View {
         let slot = ScrapbookSlot(index: index, count: images.count, in: area)
+        let photo = FittedPhoto(images[index], width: slot.width - 10, height: slot.height - 31, minimumWidth: 56)
         return VStack(spacing: 0) {
-            images[index].resizable().scaledToFill()
-                .frame(width: slot.width - 10, height: slot.height - 31).clipped()
+            photo
             Text(verbatim: times[index])
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(Theme.teal)
-                .frame(width: slot.width - 22, height: 26, alignment: slot.left ? .leading : .trailing)
+                .frame(width: photo.size.width - 12, height: 26, alignment: slot.left ? .leading : .trailing)
         }
         .padding(.horizontal, 5).padding(.top, 5)
         .background(Color.white.shadow(.drop(color: .black.opacity(0.18), radius: 3, y: 3)))
         .overlay(alignment: .top) {
-            Tape(left: slot.left).frame(width: slot.width * 0.48, height: 16).offset(y: -7)
+            Tape(left: slot.left).frame(width: (photo.size.width + 10) * 0.48, height: 16).offset(y: -7)
         }
         .rotationEffect(.degrees(slot.angle))
         .position(x: slot.x, y: slot.y)
@@ -360,7 +360,7 @@ private struct DiaryPagePrint: View {
                     .frame(width: area.width, height: area.height + noteSpace)
                     .position(x: area.midX, y: area.midY + noteSpace / 2)
             }
-            Text(verbatim: "aimasho")
+            Text(verbatim: Brand.name)
                 .font(.system(size: 14, weight: .heavy, design: .rounded))
                 .offset(x: 32, y: 418)
             HeartLine().frame(width: 57, height: 17).offset(x: 271, y: 415)

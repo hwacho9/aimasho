@@ -49,13 +49,62 @@ struct AppleSession: Codable, Sendable {
 extension DiaryBackend {
     var supportsApple: Bool { endpoint.scheme == "https" && endpoint.host == "asia-northeast1-aimasho.cloudfunctions.net" }
 
-    func exchange(_ proof: AppleProof, mode: AppleLoginMode, linking: DiaryIdentity?,
-                  http: any DiaryHTTP) async throws -> (DiaryIdentity, AppleSession) {
+    private func accountRequest(_ method: String, payload: [String: Any], http: any DiaryHTTP) async throws -> (Data, Int) {
         guard supportsApple, var parts = URLComponents(url: signup, resolvingAgainstBaseURL: false) else {
             throw DiaryServiceError.notConfigured
         }
-        parts.path = "/v1/accounts:signInWithIdp"
-        guard let url = parts.url, !proof.user.isEmpty, !proof.identityToken.isEmpty, !proof.nonce.isEmpty,
+        parts.path = "/v1/accounts:\(method)"
+        guard let url = parts.url else { throw DiaryServiceError.notConfigured }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        try Task.checkCancellation()
+        let (data, status) = try await http.send(request)
+        if status == 429 { throw DiaryServiceError.limit }
+        if status >= 500 { throw DiaryServiceError.unavailable }
+        return (data, status)
+    }
+
+    func profile(as identity: DiaryIdentity, setting name: String?, http: any DiaryHTTP) async throws -> String? {
+        var payload: [String: Any] = ["idToken": identity.token]
+        if let name {
+            payload["displayName"] = name
+            // This operation only edits the name. The existing sign-in flow owns token rotation.
+            payload["returnSecureToken"] = false
+        }
+        let (data, status) = try await accountRequest(name == nil ? "lookup" : "update", payload: payload, http: http)
+        if status == 401 { throw DiaryServiceError.authentication }
+        if status == 403 { throw DiaryServiceError.forbidden }
+        if status == 400 {
+            let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let message = (body?["error"] as? [String: Any])?["message"] as? String
+            if message == "INVALID_ID_TOKEN" || message == "TOKEN_EXPIRED" { throw DiaryServiceError.authentication }
+            throw DiaryServiceError.invalidRequest
+        }
+        guard status == 200 else { throw DiaryServiceError.unavailable }
+        // Never use a name from providerUserInfo as the user's chosen diary name.
+        struct Profile: Decodable { let localId: String; let displayName: String? }
+        struct Lookup: Decodable { let users: [Profile] }
+        let decoder = JSONDecoder()
+        if let name {
+            guard let profile = try? decoder.decode(Profile.self, from: data),
+                  profile.localId == identity.uid, profile.displayName == name else {
+                throw DiaryServiceError.invalidResponse
+            }
+            return name
+        }
+        guard let result = try? decoder.decode(Lookup.self, from: data), result.users.count == 1,
+              let profile = result.users.first, profile.localId == identity.uid else {
+            throw DiaryServiceError.invalidResponse
+        }
+        return profile.displayName
+    }
+
+    func exchange(_ proof: AppleProof, mode: AppleLoginMode, linking: DiaryIdentity?,
+                  http: any DiaryHTTP) async throws -> (DiaryIdentity, AppleSession) {
+        guard !proof.user.isEmpty, !proof.identityToken.isEmpty, !proof.nonce.isEmpty,
               let jwt = proof.identityToken.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
               let nonce = proof.nonce.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
             throw DiaryServiceError.authentication
@@ -76,14 +125,7 @@ extension DiaryBackend {
             expected = uid
             payload["autoCreate"] = false
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        request.httpMethod = "POST"
-        request.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, status) = try await http.send(request)
-        if status == 429 { throw DiaryServiceError.limit }
-        if status >= 500 { throw DiaryServiceError.unavailable }
+        let (data, status) = try await accountRequest("signInWithIdp", payload: payload, http: http)
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw DiaryServiceError.invalidResponse
         }

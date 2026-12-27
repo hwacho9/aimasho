@@ -2,6 +2,37 @@ import XCTest
 @testable import Aimasho
 
 final class LibraryTests: XCTestCase {
+    func testPendingAlbumIsVisibleOnlyToOwnerWithoutGrantingMembership() throws {
+        var state = SharedSnapshot(id: UUID(), title: "Weekend", date: 0, dayZone: "Asia/Tokyo",
+                                   owner: "me", revision: 1, members: [.init(uid: "me", name: "Me")],
+                                   photos: [], scenes: [])
+        var book = try DiaryBook.reconciled(state, userID: "me", people: ["me": 0], sources: [:], local: nil)
+        book.sharing?.pendingInvites = [
+            "first": .init(person: 4, expiresAt: .distantFuture),
+            "second": .init(person: 5, expiresAt: .distantFuture),
+            "expired": .init(person: 6, expiresAt: .distantPast)
+        ]
+        let saved = try JSONDecoder().decode(DiaryBook.self, from: JSONEncoder().encode(book))
+        XCTAssertEqual(saved.people, [0])
+        XCTAssertEqual(saved.sharing?.pendingPeople, [4, 5])
+        XCTAssertEqual(DiaryArchive(books: [saved]).joinedFriends, [:])
+        XCTAssertNil(saved.nextSharedEdit)
+        XCTAssertTrue(CompanionGroup([4, 5]).matches(saved))
+        XCTAssertEqual(LibraryIndex(books: [saved], friend: 4).books, [saved])
+        XCTAssertFalse(CompanionGroup([6]).matches(saved))
+        XCTAssertEqual(Set(CompanionShelf.shelves(books: [saved], pinned: []).map(\.id)), ["4", "5", "4-5"])
+        state.members.append(.init(uid: "first", name: "First"))
+        state.revision += 1
+        let joined = try DiaryBook.reconciled(state, userID: "me", people: ["me": 0, "first": 4],
+                                              sources: [:], local: saved)
+        XCTAssertEqual(joined.people, [0, 4])
+        XCTAssertEqual(joined.sharing?.pendingPeople, [5])
+        XCTAssertTrue(CompanionGroup([4, 5]).matches(joined))
+        var other = joined
+        other.sharing?.userID = "first"
+        XCTAssertFalse(CompanionGroup([5]).matches(other))
+    }
+
     private var calendar: Calendar {
         var result = Calendar(identifier: .gregorian)
         result.timeZone = TimeZone(identifier: "Asia/Tokyo")!
@@ -10,6 +41,65 @@ final class LibraryTests: XCTestCase {
 
     private func date(_ day: Int, month: Int = 2, hour: Int = 0) throws -> Date {
         try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: month, day: day, hour: hour)))
+    }
+
+    func testPlaceAllowsOptionalSingleLineNames() {
+        XCTAssertNil(DiaryPlace.normalized(nil))
+        XCTAssertNil(DiaryPlace.normalized(" \n  "))
+        XCTAssertEqual(DiaryPlace.normalized("　海辺の公園 \n"), "海辺の公園")
+        XCTAssertTrue(DiaryPlace.isValid(String(repeating: "서울", count: 40)))
+        XCTAssertFalse(DiaryPlace.isValid(String(repeating: "a", count: 81)))
+        XCTAssertFalse(DiaryPlace.isValid("Busan\nSeoul"))
+        XCTAssertFalse(DiaryPlace.isValid("a" + String(repeating: "\u{301}", count: 256)))
+    }
+
+    @MainActor
+    func testPrivatePlaceRoundTripAndRemovalKeepDiaryContents() throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let book = DiaryBook(title: "Walk", date: try date(4, hour: 12), people: [0],
+                             photos: [DiaryPhoto(source: "window", minute: 618, person: 0)],
+                             scenes: [10: DiaryScene(title: "Morning")], dayZone: "Asia/Tokyo")
+        let legacy = try JSONEncoder().encode(book)
+        XCTAssertFalse(String(decoding: legacy, as: UTF8.self).contains("\"place\""))
+        XCTAssertNil(try JSONDecoder().decode(DiaryBook.self, from: legacy).place)
+        try disk.save(DiaryArchive(books: [book]))
+        let store = DiaryStore(disk: disk, service: nil)
+        let day = book.calendarDate()
+        XCTAssertTrue(store.editPrivateAlbum(book.id, title: book.title, date: day, people: [0], place: "  Kamakura  "))
+        XCTAssertTrue(store.editPrivateAlbum(book.id, title: book.title, date: day, people: [0]))
+        XCTAssertFalse(store.editPrivateAlbum(book.id, title: "Wrong", date: day, people: [0], place: "A\nB"))
+        var expected = book
+        expected.place = "Kamakura"
+        XCTAssertEqual(try disk.load()?.current, expected)
+        XCTAssertTrue(store.editPrivateAlbum(book.id, title: book.title, date: day, people: [0], place: ""))
+        XCTAssertEqual(try disk.load()?.current, book)
+    }
+
+    @MainActor
+    func testAlbumSettingsMoveTheSelectedDayAndKeepTheOtherAlbumAndPhotoTimes() throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let shot = DiaryPhoto(source: "crossing", minute: 618, person: 0)
+        let book = DiaryBook(title: "Trip", date: try date(12, hour: 23), people: [0, 7], photos: [shot],
+                             scenes: [10: DiaryScene(title: "Lunch")], dayZone: "Asia/Tokyo")
+        let other = DiaryBook(title: "Trip", date: book.date, people: [0])
+        try disk.save(DiaryArchive(books: [other, book]))
+        let store = DiaryStore(disk: disk, service: nil)
+        let selected = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2024, month: 2, day: 29)))
+        XCTAssertFalse(store.editPrivateAlbum(book.id, title: "   ", date: selected, people: book.people))
+        XCTAssertTrue(store.editPrivateAlbum(book.id, title: "  Seaside  ", date: selected, people: book.people))
+        let saved = try XCTUnwrap(try disk.load())
+        var expected = book
+        expected.title = "Seaside"
+        expected.date = try date(29, hour: 23)
+        XCTAssertEqual(saved.current, other)
+        XCTAssertEqual(saved.books, [other, expected])
+        let index = LibraryIndex(books: saved.books, month: selected, day: selected)
+        XCTAssertEqual(index.books, [expected])
+        XCTAssertTrue(store.deletePrivateAlbum(book.id))
+        XCTAssertFalse(store.deletePrivateAlbum(book.id))
+        XCTAssertEqual(try disk.load()?.books, [other])
     }
 
     func testLeapMonthAndSelectedDayKeepOtherDatesVisible() throws {
@@ -43,6 +133,24 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(LibraryIndex(books: books, query: "春の").books, [day])
         XCTAssertEqual(LibraryIndex(books: books, query: "카페", friend: 1).books, [day])
         XCTAssertEqual(LibraryIndex(books: books, query: "春の", friend: 2).books, [])
+    }
+
+    func testPlaceSearchCombinesWithPeopleAndCalendarFilters() throws {
+        let coast = DiaryBook(title: "Day off", date: try date(7), people: [0, 1], place: "鎌倉 Kamakura Café")
+        let rail = DiaryBook(title: "Day off", date: try date(12), people: [0, 2], place: "Kamakura Station")
+        let park = DiaryBook(title: "Day off", date: try date(3, month: 3), people: [0, 1], place: "한강공원")
+        let legacy = DiaryBook(title: "Day off", date: try date(5), people: [0])
+        let books = [legacy, coast, rail, park]
+        XCTAssertEqual(LibraryIndex(books: books, query: "  kamaKURA\n").books, [rail, coast])
+        XCTAssertEqual(LibraryIndex(books: books, query: "한강").books, [park])
+        XCTAssertEqual(LibraryIndex(books: books, query: "鎌倉").books, [coast])
+        XCTAssertEqual(LibraryIndex(books: books, query: "cafe").books, [coast])
+        XCTAssertEqual(LibraryIndex(books: books, query: "Kama", group: CompanionGroup([2])).books, [rail])
+        let index = LibraryIndex(books: books, month: try date(1), day: try date(7),
+                                 query: "Kama", calendar: calendar)
+        XCTAssertEqual(index.books, [coast])
+        XCTAssertEqual(index.byDay, [try date(7): [coast], try date(12): [rail]])
+        XCTAssertNil(legacy.displayPlace)
     }
 
     func testCoverPrefersAPickAndHandlesBlankPages() throws {
@@ -163,12 +271,11 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(shelves.allSatisfy { $0.books.isEmpty })
     }
 
-    func testCompanionInputRejectsAmbiguousNamesWithoutWriting() {
-        XCTAssertNil(CompanionDirectory.add("  ", lang: .ko))
-        XCTAssertNil(CompanionDirectory.add("abcdefghijklA", lang: .ja))
-        XCTAssertNil(CompanionDirectory.add("나", lang: .ja))
-        XCTAssertNil(CompanionDirectory.add("自分", lang: .ko))
-        XCTAssertEqual(CompanionDirectory.matching(Language.ja.name(1), lang: .ko), 1)
+    func testSamplesAndOldLocalTagsDoNotGrantFriendship() {
+        let old = DiaryBook(title: "Legacy", date: .now, people: [0, 1, 4])
+        let archive = DiaryArchive(books: DiaryBook.samples + [old])
+        XCTAssertTrue(archive.joinedFriends.isEmpty)
+        XCTAssertEqual(old.participantName(1, lang: .ja), Language.ja.name(1))
     }
 
     func testChangingCompanionsProtectsPhotoAndNoteCredits() throws {

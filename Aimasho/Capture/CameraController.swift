@@ -11,15 +11,19 @@ final class CameraController: ObservableObject {
         func message(_ lang: Language) -> String {
             switch self {
             case .denied:
-                lang("설정에서 카메라 접근을 허용해 주세요.", "設定でカメラへのアクセスを許可してください。")
+                lang("설정에서 카메라 접근을 허용해 주세요.", "設定でカメラへのアクセスを許可してください。",
+                     "Allow camera access in Settings.")
             case .restricted:
-                lang("이 기기에서 카메라 사용이 제한되어 있어요.", "この端末ではカメラの使用が制限されています。")
+                lang("이 기기에서 카메라 사용이 제한되어 있어요.", "この端末ではカメラの使用が制限されています。",
+                     "Camera access is restricted on this device.")
             case .unavailable:
-                lang("이 기기에서 쓸 수 있는 카메라가 없어요.", "この端末で使えるカメラがありません。")
+                lang("이 기기에서 쓸 수 있는 카메라가 없어요.", "この端末で使えるカメラがありません。",
+                     "No camera is available on this device.")
             case .interrupted:
-                lang("카메라를 잠시 사용할 수 없어요.", "一時的にカメラを使用できません。")
+                lang("카메라를 잠시 사용할 수 없어요.", "一時的にカメラを使用できません。",
+                     "The camera is temporarily unavailable.")
             case .failed:
-                lang("카메라를 열지 못했어요.", "カメラを起動できませんでした。")
+                lang("카메라를 열지 못했어요.", "カメラを起動できませんでした。", "Couldn’t open the camera.")
             case .ready, .loading: ""
             }
         }
@@ -126,13 +130,19 @@ final class CameraController: ObservableObject {
         Task {
             do {
                 let (photo, takenAt) = try await engine.shoot(angle: angle, flash: flash)
-                // The parent dismisses on success. Keep the shutter locked through that transition.
+                // Keep the shutter locked until the photo is saved or the user asks for a retake.
+                stop()
                 onShot(photo, takenAt)
             } catch {
                 busy = false
                 captureFailed = true
             }
         }
+    }
+
+    func retake() {
+        busy = false
+        start()
     }
 }
 #endif

@@ -20,7 +20,8 @@ struct StationeryView: View {
                             swatch(paper)
                         }
                     }
-                    Text(lang("이 일기의 모든 페이지에 적용돼요.", "この日記の全ページに反映されます。"))
+                    Text(lang("이 일기의 모든 페이지에 적용돼요.", "この日記の全ページに反映されます。",
+                              "This changes the paper on every page of this diary."))
                         .font(.footnote).foregroundStyle(Theme.muted)
                 }
                 .frame(maxWidth: 410)
@@ -28,8 +29,11 @@ struct StationeryView: View {
                 .frame(maxWidth: .infinity)
             }
             .safeAreaInset(edge: .bottom) {
-                Button { apply(style) } label: {
-                    Text(lang("이 종이로 꾸미기", "この紙にする")).frame(maxWidth: 380)
+                Button {
+                    DiaryAnalytics.shared.action(.stationeryApply)
+                    apply(style)
+                } label: {
+                    Text(lang("이 종이로 꾸미기", "この紙にする", "Use this paper")).frame(maxWidth: 380)
                 }
                 .buttonStyle(ActionPill(tint: style.binding))
                 .accessibilityIdentifier("stationery.apply")
@@ -38,17 +42,21 @@ struct StationeryView: View {
             }
             .background(Theme.paper)
             .foregroundStyle(Theme.ink)
-            .navigationTitle(lang("일기장 꾸미기", "日記の着せ替え"))
+            .navigationTitle(lang("일기장 꾸미기", "日記の着せ替え", "Choose paper"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(lang("취소", "キャンセル")) { dismiss() }
+                    Button(lang("취소", "キャンセル", "Cancel")) {
+                        DiaryAnalytics.shared.action(.stationeryCancel)
+                        dismiss()
+                    }
                 }
             }
         }
         .diarySheet()
+        .diaryScreen(.stationery)
     }
 
     private var preview: some View {
@@ -58,8 +66,8 @@ struct StationeryView: View {
                 .lineLimit(1).foregroundStyle(style.binding)
             ZStack {
                 if let cover, let image = PhotoFiles.preview(cover.source) {
-                    image.resizable().scaledToFill()
-                        .frame(width: 150, height: 104).clipped()
+                    image.resizable().scaledToFit()
+                        .frame(width: 150, height: 104)
                         .padding(6).padding(.bottom, 16).background(.white)
                         .overlay(alignment: .bottomLeading) {
                             Text(cover.time).font(.caption.monospacedDigit())
@@ -93,7 +101,10 @@ struct StationeryView: View {
 
     private func swatch(_ paper: PaperStyle) -> some View {
         let selected = style == paper
-        return Button { selection = paper } label: {
+        return Button {
+            if !selected { DiaryAnalytics.shared.action(.stationerySelect) }
+            selection = paper
+        } label: {
             HStack(spacing: 8) {
                 VStack(spacing: 0) {
                     paper.tapeA

@@ -1,11 +1,28 @@
 import Foundation
 
+/// Only the place name selected by the author belongs to the diary.
+enum DiaryPlace {
+    static let limit = 80
+
+    static func normalized(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    static func isValid(_ value: String?) -> Bool {
+        guard let name = normalized(value) else { return true }
+        return name.count <= limit && name.utf8.count <= 512 && name.rangeOfCharacter(from: .newlines) == nil
+    }
+}
+
 struct DiaryPhoto: Identifiable, Equatable, Codable {
     var id = UUID()
     let source: String
     var minute: Int
     let person: Int
     var isPick = false
+    var place: String?
 
     var time: String { String(format: "%02d:%02d", minute / 60, minute % 60) }
 }
@@ -18,6 +35,11 @@ struct DiaryNote: Identifiable, Equatable, Codable {
     var x: Double?
     var y: Double?
     var page: Int?
+
+    // A photo deletion may remove the last sheet. Keep its notes on the last visible page.
+    fileprivate func visiblePage(lastPage: Int) -> Int {
+        min(lastPage, max(0, page ?? 0))
+    }
 
     mutating func move(x: Double, y: Double, page: Int) {
         guard x.isFinite, y.isFinite else { return }
@@ -37,7 +59,8 @@ struct DiarySticker: Identifiable, Equatable, Codable {
     static func label(for kind: String, lang: Language) -> String {
         guard let i = kinds.firstIndex(of: kind) else { return kind }
         return lang(["전차", "크림소다", "조개", "해님", "체리", "하트", "꽃", "카메라"][i],
-                    ["電車", "クリームソーダ", "貝殻", "太陽", "さくらんぼ", "ハート", "花", "カメラ"][i])
+                    ["電車", "クリームソーダ", "貝殻", "太陽", "さくらんぼ", "ハート", "花", "カメラ"][i],
+                    ["Train", "Cream soda", "Seashell", "Sun", "Cherries", "Heart", "Flower", "Camera"][i])
     }
 
     mutating func move(x: Double, y: Double) {
@@ -51,8 +74,40 @@ struct DiaryScene: Equatable, Codable {
     var japanese: String?
     var notes: [DiaryNote] = []
     var stickers: [DiarySticker] = []
+    var photoOrder: [UUID]?
+    // Sheets are numbered independently within each hour, starting at zero.
+    var pagePlaces: [Int: String]?
 
-    var isEmpty: Bool { notes.isEmpty && stickers.isEmpty && title.isEmpty }
+    var isEmpty: Bool {
+        notes.isEmpty && stickers.isEmpty && title.isEmpty && photoOrder == nil && pagePlaces?.isEmpty != false
+    }
+
+    mutating func prunePhotoOrder(to valid: Set<UUID>) {
+        guard let photoOrder else { return }
+        let kept = photoOrder.filter(valid.contains)
+        self.photoOrder = kept.count > 1 ? kept : nil
+    }
+}
+
+/// A confirmation describes the hour as it appeared when the user chose to delete.
+/// A sync can change page boundaries or the content of a note while the alert is open.
+struct DiaryPageRemoval: Equatable {
+    let bookID: UUID
+    let hour: Int
+    let page: Int
+    fileprivate let userID: String?
+    fileprivate let hourPhotos: [DiaryPhoto]
+    fileprivate let scene: DiaryScene
+    fileprivate let lastPage: Int
+
+    fileprivate var photos: ArraySlice<DiaryPhoto> {
+        hourPhotos.dropFirst(page * DiaryBook.photosPerPage).prefix(DiaryBook.photosPerPage)
+    }
+
+    var photoCount: Int { photos.count }
+    var noteCount: Int { scene.notes.filter { $0.visiblePage(lastPage: lastPage) == page }.count }
+    var clearsScene: Bool { lastPage == 0 }
+    var hasPlace: Bool { scene.pagePlaces?[page] != nil }
 }
 
 struct DiaryBook: Equatable, Identifiable, Codable {
@@ -61,6 +116,7 @@ struct DiaryBook: Equatable, Identifiable, Codable {
     var japanese: String?
     var date: Date
     var people: [Int]
+    var place: String?
     var photos: [DiaryPhoto] = []
     var scenes: [Int: DiaryScene] = [:]
     var isSample = false
@@ -99,6 +155,37 @@ struct DiaryBook: Equatable, Identifiable, Codable {
     func scene(at hour: Int) -> DiaryScene { scenes[hour] ?? DiaryScene() }
     func pictures(at hour: Int) -> [DiaryPhoto] { photos.filter { $0.minute / 60 == hour } }
 
+    // Keep the timeline chronological. A manually arranged hour shows new photos
+    // after the arranged slots, even if the camera timestamp is earlier.
+    private func arrangedPictures(at hour: Int) -> [DiaryPhoto] {
+        let pictures = pictures(at: hour)
+        guard let order = scenes[hour]?.photoOrder else { return pictures }
+        var remaining = Dictionary(pictures.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let placed = order.compactMap { remaining.removeValue(forKey: $0) }
+        return placed + pictures.filter { remaining[$0.id] != nil }
+    }
+
+    @discardableResult
+    mutating func swapPhotos(_ first: UUID, _ second: UUID, at hour: Int, page: Int) -> Bool {
+        guard first != second, (0..<24).contains(hour) else { return false }
+        var order = arrangedPictures(at: hour).map(\.id)
+        guard let a = order.firstIndex(of: first), let b = order.firstIndex(of: second),
+              a / Self.photosPerPage == page, b / Self.photosPerPage == page else { return false }
+        order.swapAt(a, b)
+        edit(hour) { $0.photoOrder = order }
+        return true
+    }
+
+    private mutating func pruneLayout(at hour: Int) {
+        guard let scene = scenes[hour], scene.photoOrder != nil || scene.pagePlaces != nil else { return }
+        let valid = Set(pictures(at: hour).map(\.id))
+        let count = Self.pageCount(photoCount: valid.count)
+        edit(hour) {
+            $0.prunePhotoOrder(to: valid)
+            $0.pagePlaces = $0.pagePlaces?.filter { (0..<count).contains($0.key) }
+        }
+    }
+
     mutating func add(_ batch: [DiaryPhoto]) {
         var existing = Set(photos.map(\.id))
         for photo in batch where people.contains(photo.person) && (0..<1440).contains(photo.minute) {
@@ -115,33 +202,111 @@ struct DiaryBook: Equatable, Identifiable, Codable {
 
     mutating func retime(_ id: UUID, minute: Int) {
         guard (0..<1440).contains(minute), let i = photos.firstIndex(where: { $0.id == id }) else { return }
-        guard sharing == nil || photos[i].person == 0 else { return }
+        guard canEditPhoto(photos[i]) else { return }
+        let previousHour = photos[i].minute / 60
         photos[i].minute = minute
         photos.sort { $0.minute < $1.minute }
+        if previousHour != minute / 60 { pruneLayout(at: previousHour) }
     }
 
     static let photosPerPage = 4
 
     func pageCount(at hour: Int) -> Int {
-        let count = pictures(at: hour).count
+        Self.pageCount(photoCount: pictures(at: hour).count)
+    }
+
+    private static func pageCount(photoCount count: Int) -> Int {
         return max(1, (count + Self.photosPerPage - 1) / Self.photosPerPage)
     }
 
     func pagePhotos(at hour: Int, page: Int) -> [DiaryPhoto] {
         guard (0..<pageCount(at: hour)).contains(page) else { return [] }
-        return Array(pictures(at: hour).dropFirst(page * Self.photosPerPage).prefix(Self.photosPerPage))
+        return Array(arrangedPictures(at: hour).dropFirst(page * Self.photosPerPage).prefix(Self.photosPerPage))
     }
 
     func pageNotes(at hour: Int, page: Int) -> [DiaryNote] {
-        // A photo deletion may remove the last sheet. Keep its notes accessible.
         let lastPage = pageCount(at: hour) - 1
-        return scene(at: hour).notes.filter { min(lastPage, max(0, $0.page ?? 0)) == page }
+        return scene(at: hour).notes.filter { $0.visiblePage(lastPage: lastPage) == page }
+    }
+
+    func pagePlace(at hour: Int, page: Int) -> String? {
+        DiaryPlace.normalized(scenes[hour]?.pagePlaces?[page])
+    }
+
+    @discardableResult
+    mutating func setPagePlace(_ value: String?, at hour: Int, page: Int) -> Bool {
+        guard (0..<24).contains(hour), hours.contains(hour), (0..<pageCount(at: hour)).contains(page),
+              DiaryPlace.isValid(value) else { return false }
+        edit(hour) { scene in
+            var places = scene.pagePlaces ?? [:]
+            places[page] = DiaryPlace.normalized(value)
+            scene.pagePlaces = places
+        }
+        return true
+    }
+
+    func canEditPhoto(_ photo: DiaryPhoto) -> Bool {
+        sharing == nil || photo.person == 0
+    }
+
+    @discardableResult
+    mutating func setPhotoPlace(_ value: String?, for id: UUID) -> Bool {
+        guard DiaryPlace.isValid(value), let index = photos.firstIndex(where: { $0.id == id }),
+              canEditPhoto(photos[index]) else { return false }
+        photos[index].place = DiaryPlace.normalized(value)
+        return true
+    }
+
+    func pageRemoval(at hour: Int, page: Int) -> DiaryPageRemoval? {
+        let photos = arrangedPictures(at: hour)
+        let scene = scene(at: hour)
+        let lastPage = Self.pageCount(photoCount: photos.count) - 1
+        guard (0..<24).contains(hour), (0...lastPage).contains(page),
+              !photos.isEmpty || !scene.isEmpty else { return nil }
+        let target = DiaryPageRemoval(bookID: id, hour: hour, page: page, userID: sharing?.userID,
+                                      hourPhotos: photos, scene: scene, lastPage: lastPage)
+        if sharing != nil {
+            // Moving a later note to the preceding sheet also requires its author's permission.
+            guard target.photos.allSatisfy({ $0.person == 0 }),
+                  scene.notes.allSatisfy({ $0.person == 0 || $0.visiblePage(lastPage: lastPage) < page })
+            else { return nil }
+        }
+        return target
+    }
+
+    @discardableResult mutating func removePage(_ target: DiaryPageRemoval) -> Bool {
+        guard pageRemoval(at: target.hour, page: target.page) == target else { return false }
+        var updated = self
+        for photo in target.photos {
+            guard updated.remove(photo.id) == photo else { return false }
+        }
+        if target.clearsScene {
+            updated.scenes[target.hour] = nil
+        } else {
+            // Reindex from the original sheet map, before removing photos pruned the last sheet.
+            updated.edit(target.hour) { scene in
+                var places: [Int: String] = [:]
+                for (page, name) in target.scene.pagePlaces ?? [:] where page != target.page {
+                    places[page > target.page ? page - 1 : page] = name
+                }
+                scene.pagePlaces = places
+                scene.notes = scene.notes.compactMap { note in
+                    let page = note.visiblePage(lastPage: target.lastPage)
+                    if page == target.page { return nil }
+                    var kept = note
+                    if page > target.page { kept.page = page - 1 }
+                    return kept
+                }
+            }
+        }
+        self = updated
+        return true
     }
 
     func spread(for id: UUID) -> (hour: Int, pair: Int)? {
         guard let photo = photos.first(where: { $0.id == id }) else { return nil }
         let hour = photo.minute / 60
-        guard let index = pictures(at: hour).firstIndex(where: { $0.id == id }) else { return nil }
+        guard let index = arrangedPictures(at: hour).firstIndex(where: { $0.id == id }) else { return nil }
         return (hour, index / Self.photosPerPage)
     }
 
@@ -152,31 +317,17 @@ struct DiaryBook: Equatable, Identifiable, Codable {
             // A timed-out upload may already be on the server. Keep the deletion until acknowledged.
             pendingPhotoRemovals = (pendingPhotoRemovals ?? []).union([id])
         }
-        return photos.remove(at: i)
+        let removed = photos.remove(at: i)
+        pruneLayout(at: removed.minute / 60)
+        return removed
     }
 
     mutating func edit(_ hour: Int, _ change: (inout DiaryScene) -> Void) {
         guard (0..<24).contains(hour) else { return }
         var updated = scene(at: hour)
         change(&updated)
+        if updated.pagePlaces?.isEmpty == true { updated.pagePlaces = nil }
         scenes[hour] = updated.isEmpty ? nil : updated
-    }
-
-    func localized(_ lang: Language) -> DiaryBook {
-        guard lang == .ja, isSample else { return self }
-        var copy = self
-        copy.title = japanese ?? title
-        copy.scenes = scenes.mapValues { scene in
-            var scene = scene
-            scene.title = scene.japanese ?? scene.title
-            scene.notes = scene.notes.map { note in
-                var note = note
-                note.body = note.japanese ?? note.body
-                return note
-            }
-            return scene
-        }
-        return copy
     }
 }
 
@@ -238,8 +389,10 @@ extension DiaryArchive {
             return
         }
         var style = Date.FormatStyle.dateTime.month(.defaultDigits).day().locale(lang.locale)
+        if lang == .en { style = .dateTime.month(.abbreviated).day().locale(lang.locale) }
         style.timeZone = calendar.timeZone
         let stamp = time.formatted(style)
-        insert(DiaryBook(title: lang("\(stamp)의 기록", "\(stamp)の記録"), date: time, people: [0], dayZone: calendar.timeZone.identifier))
+        insert(DiaryBook(title: lang("\(stamp)의 기록", "\(stamp)の記録", "\(stamp) diary"),
+                         date: time, people: [0], dayZone: calendar.timeZone.identifier))
     }
 }

@@ -1,20 +1,189 @@
 import Foundation
 
+enum DiaryProfile {
+    static func validName(_ input: String) -> String? {
+        let name = CompanionDirectory.normalized(input)
+        guard (1...CompanionDirectory.nameLimit).contains(name.count), name.utf8.count <= 512,
+              name.rangeOfCharacter(from: .newlines) == nil,
+              name.unicodeScalars.contains(where: {
+                  !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint &&
+                      $0.properties.generalCategory != .control
+              }) else { return nil }
+        return name
+    }
+
+    static func cachedName(uid: String) -> String? {
+        UserDefaults.diaryPreferences.string(forKey: "diary.profile.\(uid)").flatMap(validName)
+    }
+
+    static func cache(_ name: String?, uid: String) {
+        UserDefaults.diaryPreferences.set(name, forKey: "diary.profile.\(uid)")
+    }
+
+    private static func avatarKey(_ uid: String?) -> String {
+        uid.map { "diary.avatar.uid.\($0)" } ?? "diary.avatar.guest"
+    }
+
+    private struct CachedAvatar: Codable {
+        let avatar: DiaryAvatar?
+        let pending: Bool
+    }
+
+    static func cachedAvatar(uid: String?) -> (avatar: DiaryAvatar?, pending: Bool) {
+        guard let data = UserDefaults.diaryPreferences.data(forKey: avatarKey(uid)),
+              let record = try? PropertyListDecoder().decode(CachedAvatar.self, from: data),
+              record.avatar?.isValid != false else { return (nil, false) }
+        return (record.avatar, record.pending)
+    }
+
+    static func cacheAvatar(_ avatar: DiaryAvatar?, uid: String?, pending: Bool) {
+        if avatar == nil && !pending { clearAvatar(uid: uid); return }
+        let record = CachedAvatar(avatar: avatar, pending: pending)
+        UserDefaults.diaryPreferences.set(try? PropertyListEncoder().encode(record), forKey: avatarKey(uid))
+    }
+
+    static func clearAvatar(uid: String?) {
+        UserDefaults.diaryPreferences.removeObject(forKey: avatarKey(uid))
+    }
+}
+
 extension DiaryStore {
+    // A private guest can pick an icon without creating a Firebase account.
+    var avatarOwnerID: String? {
+        if let appleAccount { return appleAccount.uid }
+        return archive.books.lazy.compactMap { $0.sharing?.userID }.first
+    }
+
+    func loadAvatar(linkGuest: Bool = false) {
+        avatarGeneration &+= 1
+        avatars = [:]
+        avatarPending = false
+        guard appleAccount?.needsLogin != true else { return }
+        let uid = avatarOwnerID
+        if linkGuest, let uid, let icon = DiaryProfile.cachedAvatar(uid: nil).avatar {
+            DiaryProfile.cacheAvatar(icon, uid: uid, pending: true)
+            DiaryProfile.clearAvatar(uid: nil)
+        }
+        let saved = DiaryProfile.cachedAvatar(uid: uid)
+        avatars[0] = saved.avatar
+        avatarPending = saved.pending
+    }
+
+    func chooseAvatar(_ avatar: DiaryAvatar?, uid: String?) {
+        guard uid == avatarOwnerID, appleAccount?.needsLogin != true, avatar?.isValid != false,
+              avatars[0] != avatar else { return }
+        avatarGeneration &+= 1
+        avatars[0] = avatar
+        avatarPending = uid != nil
+        DiaryProfile.cacheAvatar(avatar, uid: uid, pending: avatarPending)
+    }
+
+    /// Reads never replace an unsent choice. Serialize writes even when a view task
+    /// is cancelled mid-request, so a slow upload cannot undo a newer selection.
+    func refreshAvatars(focus: UUID?) async {
+        guard let client = service as? any DiaryAvatarService, let uid = avatarOwnerID,
+              appleAccount?.needsLogin != true else { return }
+        let generation = avatarGeneration
+        if avatarPending, avatarWrite?.generation != generation {
+            let previous = avatarWrite?.task
+            let choice = avatars[0]
+            let write = Task {
+                _ = await previous?.value
+                defer { if avatarWrite?.generation == generation { avatarWrite = nil } }
+                guard generation == avatarGeneration else { return }
+                do { try await client.setAvatar(choice, uid: uid) }
+                catch { return } // Keep the pending choice for the next refresh.
+                guard generation == avatarGeneration else { return }
+                DiaryProfile.cacheAvatar(choice, uid: uid, pending: false)
+                avatarPending = false
+            }
+            avatarWrite = (generation, write)
+        }
+        await avatarWrite?.task.value
+        guard !Task.isCancelled, generation == avatarGeneration else { return }
+        // Refresh just the open book. On the home screen one lookup can cover
+        // the same friends across many books. Their icons stay in memory only.
+        var seen = Set<String>()
+        for book in archive.books where focus == nil || book.id == focus {
+            guard !Task.isCancelled, generation == avatarGeneration else { return }
+            guard let shared = book.sharing, shared.userID == uid, shared.people.count > 1,
+                  !Set(shared.people.keys).isSubset(of: seen) else { continue }
+            guard let icons = try? await client.avatars(id: book.id, uid: uid) else { continue }
+            guard !Task.isCancelled, generation == avatarGeneration,
+                  self.book(book.id)?.sharing?.people == shared.people else { return }
+            var next = avatars
+            for (member, person) in shared.people where seen.insert(member).inserted {
+                if person == 0 && avatarPending { continue }
+                next[person] = icons[member]
+            }
+            if next != avatars {
+                if next[0] != avatars[0] { DiaryProfile.cacheAvatar(next[0], uid: uid, pending: false) }
+                avatars = next
+            }
+        }
+        if !seen.contains(uid), !avatarPending {
+            do {
+                let remote = try await client.avatar(uid: uid)
+                guard !Task.isCancelled, generation == avatarGeneration, remote != avatars[0] else { return }
+                DiaryProfile.cacheAvatar(remote, uid: uid, pending: false)
+                avatars[0] = remote
+            } catch { /* Keep the last local icon offline. */ }
+        }
+    }
+
+    var profileName: String? {
+        guard let account = appleAccount, !account.needsLogin else { return nil }
+        return DiaryProfile.cachedName(uid: account.uid)
+    }
+
+    func refreshProfile(uid: String) async throws {
+        guard let client = appleClient, let account = appleAccount, account.uid == uid, !account.needsLogin
+        else { throw DiaryServiceError.authentication }
+        let previous = profileName
+        let remote = try await client.profileName(uid: uid).flatMap(DiaryProfile.validName)
+        try Task.checkCancellation()
+        guard appleAccount == account else { throw DiaryServiceError.authentication }
+        if let remote, remote != previous, profileName == previous, !accountBusy {
+            objectWillChange.send()
+            DiaryProfile.cache(remote, uid: uid)
+        }
+    }
+
+    func saveProfileName(_ input: String, uid: String) async throws {
+        guard let client = appleClient, let account = appleAccount, account.uid == uid, !account.needsLogin,
+              let name = DiaryProfile.validName(input), !accountBusy else { throw AppleLoginError.busy }
+        accountBusy = true
+        defer { accountBusy = false }
+        try await client.updateProfileName(name, uid: uid)
+        guard appleAccount == account else { throw DiaryServiceError.authentication }
+        DiaryProfile.cache(name, uid: uid)
+    }
+
     var appleClient: FirebaseDiaryService? {
         guard let client = service as? FirebaseDiaryService, client.supportsApple else { return nil }
         return client
     }
 
     var visibleArchive: DiaryArchive {
-        guard appleAccount?.needsLogin == true else { return archive }
-        var local = archive
-        local.books.removeAll { $0.sharing != nil }
-        return local
+        let signedOut = appleAccount?.needsLogin == true
+        var visible = archive
+        visible.books.removeAll {
+            (!Self.showsTestSamples && $0.isSample) || (signedOut && $0.sharing != nil)
+        }
+        visible.activeID = visible.current?.id
+        return visible
     }
 
     private var participants: Set<String> {
         Set(archive.books.compactMap { $0.sharing?.userID })
+    }
+
+    // A backup can include the books without the device-only Keychain item.
+    // Pin the first authentication request to their UID, before any invitation is used.
+    func sharedUserID(using service: any DiaryService) async throws -> String {
+        let users = participants
+        guard users.count <= 1 else { throw DiaryServiceError.authentication }
+        return try await service.userID(expectedUID: users.first)
     }
 
     private func sharedIDs(for uid: String) throws -> Set<UUID> {
@@ -66,7 +235,8 @@ extension DiaryStore {
     func restoreAppleBooks() async throws -> Int {
         guard let client = appleClient, !accountBusy, !unreadable else { throw AppleLoginError.busy }
         accountBusy = true
-        defer { accountBusy = false }
+        restoringBooks = true
+        defer { restoringBooks = false; accountBusy = false }
         guard let account = try await client.appleAccount(), !account.needsLogin else {
             throw DiaryServiceError.authentication
         }
@@ -86,7 +256,7 @@ extension DiaryStore {
                 try await apply(state, as: account.uid, joining: true, activate: false)
                 restoreCursor = id
                 restored += 1
-            } catch DiaryServiceError.forbidden {
+            } catch DiaryServiceError.forbidden, DiaryServiceError.albumDeleted {
                 restoreCursor = id
                 // A stale index entry must never expose a former member's photos.
                 continue
@@ -116,7 +286,12 @@ extension DiaryStore {
                 for id in ids { library.remove(id) }
             }) else { throw CocoaError(.fileWriteUnknown) }
         }
+        #if os(iOS)
+        await DiaryNotifications.shared.disconnect()
+        #endif
         try await client.signOutApple(uid: account.uid)
+        DiaryProfile.cache(nil, uid: account.uid)
+        DiaryProfile.clearAvatar(uid: account.uid)
         restoreCursor = nil
         appleAccount = nil
         syncIssues.removeAll()

@@ -15,6 +15,170 @@ final class DiaryTests: XCTestCase {
         return DiaryDisk(url: root.appendingPathComponent("library/books.json"))
     }
 
+    func testLanguageUsesFirstSupportedDevicePreferenceAndPreservesExistingCodes() {
+        XCTAssertEqual(Language.preferred(in: ["en-GB", "ja-JP"]), .en)
+        XCTAssertEqual(Language.preferred(in: ["fr-CA", "en-US"]), .en)
+        XCTAssertEqual(Language.preferred(in: ["ja", "en"]), .ja)
+        XCTAssertEqual(Language.preferred(in: ["ko-KR", "en"]), .ko)
+        XCTAssertEqual(Language.preferred(in: []), .ko)
+        XCTAssertEqual(Language(rawValue: "ja"), .ja)
+        XCTAssertEqual(Language(rawValue: "ko"), .ko)
+        XCTAssertEqual(Language.en.count(1, "photo"), "1 photo")
+        XCTAssertEqual(Language.en.count(0, "friend"), "0 friends")
+        XCTAssertEqual(Language.en.count(2, "diary", "diaries"), "2 diaries")
+        XCTAssertEqual(DiarySticker.label(for: "cherry", lang: .en), "Cherries")
+    }
+
+    @MainActor
+    func testFirstLaunchDoesNotSeedDiariesOrFictionalAuthors() {
+        let store = DiaryStore(disk: temporaryDisk(), service: nil)
+        XCTAssertTrue(store.archive.books.isEmpty)
+        XCTAssertNil(store.visibleArchive.current)
+        XCTAssertTrue(store.visibleArchive.joinedFriends.isEmpty)
+        XCTAssertEqual(Language.ko.name(0), "나")
+        XCTAssertEqual(Language.ja.name(0), "自分")
+        XCTAssertEqual(Language.en.name(0), "Me")
+        for person in [1, 2, 3, 9001] {
+            let key = "diary.person.\(person)"
+            let saved = UserDefaults.diaryPreferences.string(forKey: key)
+            defer { UserDefaults.diaryPreferences.set(saved, forKey: key) }
+            UserDefaults.diaryPreferences.set("legacy alias", forKey: key)
+            XCTAssertEqual(Language.ko.name(person), "작성자")
+            XCTAssertEqual(Language.ja.name(person), "投稿者")
+        }
+    }
+
+    func testPagingTraversesAllSheetsBeforeTheNextHourAndBack() throws {
+        var book = try emptyBook()
+        book.add((0..<5).map { DiaryPhoto(source: "shot\($0)", minute: 600 + $0, person: 0) })
+        book.edit(16) { $0.title = "Dinner" }
+        let first = DiaryPagePosition(hour: 10, pair: 0)
+        let second = DiaryPagePosition(hour: 10, pair: 1)
+        let last = DiaryPagePosition(hour: 16, pair: 0)
+        XCTAssertNil(first.neighbor(-1, in: book))
+        XCTAssertEqual(first.neighbor(1, in: book), second)
+        XCTAssertEqual(second.neighbor(1, in: book), last)
+        XCTAssertEqual(last.neighbor(-1, in: book), second)
+        XCTAssertEqual(second.neighbor(-1, in: book), first)
+        XCTAssertNil(last.neighbor(1, in: book))
+    }
+
+    func testPageDragRejectsVerticalMovementAndShortDragsButHonorsFlicks() {
+        func turn(_ x: CGFloat, _ y: CGFloat, _ projectedX: CGFloat) -> Int? {
+            DiaryPageSwipe.turn(CGSize(width: x, height: y), predictedX: projectedX, width: 360)
+        }
+        XCTAssertNil(turn(-70, 100, -300))
+        XCTAssertNil(turn(40, 0, 55))
+        XCTAssertNil(turn(45, 0, -200))
+        XCTAssertNil(turn(4, 0, 300))
+        XCTAssertEqual(turn(-130, 30, -130), 1)
+        XCTAssertEqual(turn(110, -10, 115), -1)
+        XCTAssertEqual(turn(-36, -8, -220), 1)
+        XCTAssertEqual(turn(30, 5, 210), -1)
+        XCTAssertEqual(DiaryPageSwipe.offset(-110, width: 360, atEdge: false), -110)
+        XCTAssertEqual(DiaryPageSwipe.offset(400, width: 360, atEdge: false), 360)
+        XCTAssertGreaterThan(DiaryPageSwipe.offset(-110, width: 360, atEdge: true), -40)
+    }
+
+    func testSwappingPhotosOnlyChangesVisibleSlotsAndPagePrint() throws {
+        var book = try emptyBook()
+        let photos = (0..<6).map { DiaryPhoto(source: "shot\($0)", minute: 600 + $0, person: $0 % 2, isPick: $0 == 2) }
+        book.add(photos)
+        book.edit(10) {
+            $0.notes = [DiaryNote(person: 1, body: "Coffee", x: 0.3, y: 0.5, page: 1)]
+            $0.stickers = [DiarySticker(kind: "sun", x: 0.4, y: 0.2)]
+        }
+        let scene = book.scene(at: 10)
+        let before = try XCTUnwrap(book.pageRemoval(at: 10, page: 0))
+        XCTAssertFalse(book.swapPhotos(photos[0].id, photos[0].id, at: 10, page: 0))
+        XCTAssertFalse(book.swapPhotos(photos[0].id, photos[4].id, at: 10, page: 0))
+        XCTAssertFalse(book.swapPhotos(photos[0].id, UUID(), at: 10, page: 0))
+        XCTAssertFalse(book.swapPhotos(photos[0].id, photos[1].id, at: 11, page: 0))
+        XCTAssertEqual(book.scene(at: 10), scene)
+        XCTAssertTrue(book.swapPhotos(photos[0].id, photos[2].id, at: 10, page: 0))
+        XCTAssertTrue(book.swapPhotos(photos[4].id, photos[5].id, at: 10, page: 1))
+        XCTAssertFalse(book.removePage(before))
+        let disk = temporaryDisk()
+        try disk.save(DiaryArchive(books: [book]))
+        book = try XCTUnwrap(disk.load()?.current)
+        XCTAssertEqual(book.photos, photos)
+        XCTAssertEqual(book.pictures(at: 10), photos)
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0), [photos[2], photos[1], photos[0], photos[3]])
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 1), [photos[5], photos[4]])
+        XCTAssertEqual(book.pageNotes(at: 10, page: 1), scene.notes)
+        XCTAssertEqual(book.scene(at: 10).stickers, scene.stickers)
+        XCTAssertEqual(PrintRecipe.page(lang: .ko, book: book, hour: 10).times, ["10:02", "10:01", "10:00", "10:03"])
+        XCTAssertEqual(PrintRecipe.recap(book: book, frame: .paper).times, ["10:02"])
+        XCTAssertTrue(book.removePage(try XCTUnwrap(book.pageRemoval(at: 10, page: 0))))
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0), [photos[5], photos[4]])
+        XCTAssertEqual(book.pageNotes(at: 10, page: 0).first?.body, "Coffee")
+    }
+
+    func testSwappedPhotosKeepTheirSlotsAsPhotosArriveLeaveOrChangeHour() throws {
+        var book = try emptyBook()
+        let a = DiaryPhoto(source: "a", minute: 620, person: 0)
+        let b = DiaryPhoto(source: "b", minute: 620, person: 0)
+        let c = DiaryPhoto(source: "c", minute: 610, person: 0)
+        book.add([a, b])
+        XCTAssertTrue(book.swapPhotos(a.id, b.id, at: 10, page: 0))
+        book.add([c])
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0), [b, a, c])
+        book.retime(a.id, minute: 611)
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0).map(\.id), [b.id, a.id, c.id])
+        book.retime(a.id, minute: 660)
+        XCTAssertNil(book.scenes[10])
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0), [c, b])
+        XCTAssertEqual(book.spread(for: a.id)?.hour, 11)
+        XCTAssertTrue(book.swapPhotos(c.id, b.id, at: 10, page: 0))
+        book.remove(b.id)
+        XCTAssertNil(book.scenes[10])
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0), [c])
+        book.remove(c.id)
+        XCTAssertEqual(book.hours, [11])
+    }
+
+    @MainActor
+    func testSavedExamplesStayOffShelfAfterRestoringAnOlderArchive() throws {
+        let disk = temporaryDisk()
+        var examples = DiaryBook.samples
+        examples[0].edit(15) {
+            $0.notes[0].body = "파도 피하다 유이만 다 젖음…"
+            $0.notes[0].japanese = "波から逃げたのに、ゆいだけびしょぬれ…"
+        }
+        let personal = try emptyBook()
+        try disk.save(DiaryArchive(books: examples + [personal]))
+        let store = DiaryStore(disk: disk, service: nil)
+        XCTAssertEqual(store.visibleArchive.books.map(\.id), [personal.id])
+        XCTAssertEqual(store.visibleArchive.activeID, personal.id)
+        XCTAssertTrue(store.visibleArchive.joinedFriends.isEmpty)
+        let next = DiaryBook(title: "Our trip", date: .now, people: [0])
+        XCTAssertTrue(store.commit { $0.insert(next) })
+        store.reload()
+        XCTAssertEqual(store.visibleArchive.books.map(\.id), [next.id, personal.id])
+        XCTAssertEqual(store.visibleArchive.activeID, next.id)
+        XCTAssertEqual(try disk.load()?.books.filter(\.isSample), examples)
+    }
+
+    @MainActor
+    func testEditedExamplesAreKeptAsPrivateDiariesWithoutInventingFriends() throws {
+        let disk = temporaryDisk()
+        var edited = DiaryBook.samples
+        let note = DiaryNote(person: 0, body: "내가 작성한 한마디")
+        edited[0].edit(12) { $0.notes.append(note) }
+        edited[1].edit(12) { $0.stickers[0].move(x: 0.1, y: 0.2) }
+        try disk.save(DiaryArchive(books: edited))
+        let store = DiaryStore(disk: disk, service: nil)
+        XCTAssertEqual(store.visibleArchive.books.map(\.id), edited.map(\.id))
+        XCTAssertTrue(store.visibleArchive.books.allSatisfy { !$0.isSample && $0.sharing == nil })
+        XCTAssertTrue(store.visibleArchive.joinedFriends.isEmpty)
+        XCTAssertEqual(store.visibleArchive.current?.scene(at: 12).notes.last, note)
+        XCTAssertEqual(store.visibleArchive.books.last?.scene(at: 12).stickers, edited[1].scene(at: 12).stickers)
+        XCTAssertEqual(store.visibleArchive.current?.photos, edited[0].photos)
+        XCTAssertTrue(store.commit { _ in })
+        let restored = DiaryStore(disk: disk, service: nil)
+        XCTAssertEqual(restored.visibleArchive, store.visibleArchive)
+    }
+
     func testIndependentFavoritesSurviveSortingAndRemoval() throws {
         var book = try emptyBook()
         let coffee = DiaryPhoto(source: "soda", minute: 760, person: 0)
@@ -34,6 +198,30 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(book.photos.map(\.id), [earlier.id, coffee.id])
     }
 
+    @MainActor
+    func testPhotoDeletionPersistsAndKeepsTheFileUntilItsLastUse() throws {
+        let disk = temporaryDisk()
+        let original = try XCTUnwrap(Resources.url("soda", "jpg"))
+        let data = try Data(contentsOf: original)
+        let source = try PhotoFiles.write(PhotoFiles.prepare(data))
+        defer { PhotoFiles.remove(source) }
+        var book = try emptyBook()
+        let first = DiaryPhoto(source: source, minute: 600, person: 1, isPick: true)
+        let second = DiaryPhoto(source: source, minute: 600, person: 0)
+        book.add([first, second])
+        try disk.save(DiaryArchive(books: [book]))
+        let store = DiaryStore(disk: disk, service: nil)
+
+        XCTAssertTrue(book.canEditPhoto(first))
+        XCTAssertTrue(store.update { $0.remove(first.id) })
+        XCTAssertEqual(try disk.load()?.current?.photos, [second])
+        XCTAssertNoThrow(try PhotoFiles.storedJPEG(source))
+        XCTAssertTrue(store.update { $0.remove(second.id) })
+        XCTAssertEqual(try disk.load()?.current?.photos, [])
+        XCTAssertThrowsError(try PhotoFiles.storedJPEG(source))
+        XCTAssertEqual(try Data(contentsOf: original), data)
+    }
+
     func testRetimeMovesOnlyPhotoAndFindsItsNewSpread() throws {
         var book = try emptyBook()
         let last = DiaryPhoto(source: "friends", minute: 932, person: 0, isPick: true)
@@ -47,6 +235,52 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(book.spread(for: last.id)?.pair, 0)
         XCTAssertEqual(book.picks.first?.minute, 620)
         XCTAssertEqual(book.scene(at: 15).title, "At the beach")
+    }
+
+    func testPagePlacesAndPhotoPlacesStaySeparateAcrossSaveReorderAndPageRemoval() throws {
+        var book = try emptyBook()
+        book.place = "Tokyo"
+        let shots = (0..<9).map { DiaryPhoto(source: "soda", minute: 600 + $0, person: 0) }
+        book.add(shots)
+        XCTAssertTrue(book.setPagePlace("  Tokyo Station  ", at: 10, page: 0))
+        XCTAssertTrue(book.setPagePlace("Cafe", at: 10, page: 1))
+        XCTAssertTrue(book.setPagePlace("Park", at: 10, page: 2))
+        XCTAssertFalse(book.setPagePlace("River", at: 10, page: 3))
+        XCTAssertFalse(book.setPagePlace("A\nB", at: 10, page: 0))
+        XCTAssertTrue(book.setPhotoPlace("  Ginza ", for: shots[0].id))
+        XCTAssertFalse(book.setPhotoPlace(String(repeating: "a", count: 81), for: shots[0].id))
+        XCTAssertTrue(book.swapPhotos(shots[0].id, shots[1].id, at: 10, page: 0))
+        let disk = temporaryDisk()
+        try disk.save(DiaryArchive(books: [book]))
+        book = try XCTUnwrap(disk.load()?.current)
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0)[1].place, "Ginza")
+        XCTAssertEqual(book.pagePlace(at: 10, page: 0), "Tokyo Station")
+        XCTAssertEqual(book.pagePlace(at: 10, page: 1), "Cafe")
+        XCTAssertEqual(LibraryIndex(books: [book], query: "ginza").books.count, 1)
+        XCTAssertEqual(LibraryIndex(books: [book], query: "Park").books.count, 1)
+        let removal = try XCTUnwrap(book.pageRemoval(at: 10, page: 1))
+        XCTAssertTrue(book.removePage(removal))
+        XCTAssertEqual(book.scene(at: 10).pagePlaces, [0: "Tokyo Station", 1: "Park"])
+        book.retime(shots[0].id, minute: 740)
+        XCTAssertEqual(book.pictures(at: 12).first?.place, "Ginza")
+        XCTAssertEqual(book.scene(at: 10).pagePlaces, [0: "Tokyo Station"])
+        book.add([DiaryPhoto(source: "soda", minute: 620, person: 0)])
+        XCTAssertNil(book.pagePlace(at: 10, page: 1))
+        XCTAssertTrue(book.setPhotoPlace("", for: shots[0].id))
+        XCTAssertNil(book.pictures(at: 12).first?.place)
+        XCTAssertEqual(book.place, "Tokyo")
+    }
+
+    func testBlankPageCanRememberAPlaceAndReturnToBlank() throws {
+        var book = try emptyBook()
+        let hour = book.hours[0]
+        XCTAssertFalse(book.setPagePlace("Ghost", at: 24, page: 0))
+        XCTAssertFalse(book.setPagePlace("Ghost", at: hour, page: -1))
+        XCTAssertTrue(book.setPagePlace("Museum", at: hour, page: 0))
+        XCTAssertNotNil(book.pageRemoval(at: hour, page: 0))
+        XCTAssertTrue(book.setPagePlace(" ", at: hour, page: 0))
+        XCTAssertTrue(book.scenes.isEmpty)
+        XCTAssertNil(book.pageRemoval(at: hour, page: 0))
     }
 
     func testFourPerPageAndMovableNotesSurviveArchiveAndShrinkingPages() throws {
@@ -68,6 +302,65 @@ final class DiaryTests: XCTestCase {
         book.remove(shots[4].id)
         XCTAssertEqual(book.pageNotes(at: 10, page: 0), [note])
         XCTAssertTrue(book.pagePhotos(at: 10, page: 1).isEmpty)
+    }
+
+    func testDeletingMiddlePageKeepsOtherPagesAndTheirNotesTogether() throws {
+        var book = try emptyBook()
+        let photos = (0..<9).map { DiaryPhoto(source: "soda", minute: 600 + $0, person: $0 % 3) }
+        let later = DiaryPhoto(source: "beach", minute: 720, person: 1)
+        book.add(photos + [later])
+        let first = DiaryNote(person: 0, body: "Start")
+        let middle = DiaryNote(person: 1, body: "Middle", page: 1)
+        // A note clamped onto the last sheet after a previous photo deletion.
+        var last = DiaryNote(person: 2, body: "End", x: 0.2, y: 0.7, page: 8)
+        let sticker = DiarySticker(kind: "heart", x: 0.5, y: 0.5)
+        book.edit(10) { $0 = DiaryScene(title: "Cafe", notes: [first, middle, last], stickers: [sticker]) }
+        book.edit(12) { $0.title = "Walk" }
+
+        let target = try XCTUnwrap(book.pageRemoval(at: 10, page: 1))
+        XCTAssertEqual(target.photoCount, 4)
+        XCTAssertEqual(target.noteCount, 1)
+        XCTAssertFalse(target.clearsScene)
+        XCTAssertTrue(book.removePage(target))
+        XCTAssertEqual(book.pageCount(at: 10), 2)
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 0), Array(photos.prefix(4)))
+        XCTAssertEqual(book.pagePhotos(at: 10, page: 1), [photos[8]])
+        last.page = 1
+        XCTAssertEqual(book.scene(at: 10), DiaryScene(title: "Cafe", notes: [first, last], stickers: [sticker]))
+        XCTAssertEqual(book.pictures(at: 12), [later])
+        XCTAssertEqual(book.scene(at: 12).title, "Walk")
+        XCTAssertNil(book.pendingPhotoRemovals)
+        XCTAssertFalse(book.removePage(target), "A second tap must not delete the page that slid into place")
+    }
+
+    func testDeletingLastPageClearsTheHourButKeepsTheDiaryAndItsBlankPlaceholder() throws {
+        var book = try emptyBook()
+        let original = book
+        XCTAssertNil(book.pageRemoval(at: 9, page: 0))
+        book.edit(10) {
+            $0.title = "Cafe"
+            $0.notes = [DiaryNote(person: 1, body: "Still here", page: 4)]
+            $0.stickers = [DiarySticker(kind: "sun", x: 0.4, y: 0.5)]
+        }
+        XCTAssertNil(book.pageRemoval(at: 10, page: -1))
+        XCTAssertNil(book.pageRemoval(at: 10, page: 1))
+        let target = try XCTUnwrap(book.pageRemoval(at: 10, page: 0))
+        XCTAssertEqual(target.photoCount, 0)
+        XCTAssertEqual(target.noteCount, 1)
+        XCTAssertTrue(target.clearsScene)
+        XCTAssertTrue(book.removePage(target))
+        XCTAssertEqual(book, original)
+        XCTAssertNil(book.pageRemoval(at: 9, page: 0))
+    }
+
+    func testChangedPageCannotBeDeletedUsingAnEarlierConfirmation() throws {
+        var book = try emptyBook()
+        book.add([DiaryPhoto(source: "soda", minute: 605, person: 0)])
+        let target = try XCTUnwrap(book.pageRemoval(at: 10, page: 0))
+        book.add([DiaryPhoto(source: "beach", minute: 601, person: 0)])
+        let updated = book
+        XCTAssertFalse(book.removePage(target))
+        XCTAssertEqual(book, updated)
     }
 
     func testClockBoundariesStableOrderAndInvalidOrDuplicatePhotos() throws {
@@ -125,11 +418,21 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(ja.scene(at: 10).title, "海が見える席")
         XCTAssertEqual(ja.scene(at: 10).notes.map(\.body), ["3人とも窓側に座りたくて 笑", "오늘 좋았어"])
         XCTAssertEqual(ja.picks, outing.picks)
+        let en = outing.localized(.en)
+        XCTAssertEqual(en.title, "Late summer in Kamakura")
+        XCTAssertEqual(en.scene(at: 10).title, "A seat by the sea")
+        XCTAssertEqual(en.scene(at: 10).notes.map(\.body), ["We all wanted the window seat lol", "오늘 좋았어"])
+        XCTAssertEqual(en.picks, outing.picks)
+        for book in samples.map({ $0.localized(.en) }) {
+            let captions = [book.title] + book.scenes.values.flatMap { [$0.title] + $0.notes.map(\.body) }
+            XCTAssertTrue(captions.allSatisfy { $0.range(of: "[a-zA-Z]", options: .regularExpression) != nil })
+        }
         XCTAssertEqual(outing.localized(.ko).title, "여름의 끝, 가마쿠라")
         XCTAssertEqual(samples.last?.localized(.ja).title, "お昼休みの小さな旅")
         XCTAssertEqual(samples.last?.hours, [12])
         let custom = try emptyBook()
         XCTAssertEqual(custom.localized(.ja), custom)
+        XCTAssertEqual(custom.localized(.en), custom)
     }
 
     func testArchiveSafelyTransitionsToAndFromEmpty() throws {

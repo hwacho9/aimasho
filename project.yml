@@ -6,7 +6,11 @@ options:
     iOS: "17.0"
     macOS: "14.0"
   developmentLanguage: ko
-  knownRegions: [ko, ja, Base]
+  knownRegions: [ko, ja, en, Base]
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk.git
+    exactVersion: 12.19.2
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -16,12 +20,18 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     SWIFT_EMIT_LOC_STRINGS: YES
-    INFOPLIST_KEY_CFBundleDisplayName: aimasho
+    INFOPLIST_KEY_CFBundleDisplayName: DiaryRoll
     INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "선택한 사진 일기 또는 리캡 이미지를 사진 보관함에 저장합니다."
 targets:
   Aimasho:
     type: application
+    productName: DiaryRoll
     platform: iOS
+    dependencies:
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseAnalyticsCore
     configFiles:
       Debug: Config/Diary.xcconfig
       Release: Config/Diary.xcconfig
@@ -31,10 +41,19 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AimashoFirebaseAPIKey: $(AIMASHO_FIREBASE_API_KEY)
+        AimashoTestFlightCode: $(AIMASHO_TESTFLIGHT_CODE)
+        FIREBASE_ANALYTICS_COLLECTION_ENABLED: false
+        GOOGLE_ANALYTICS_DEFAULT_ALLOW_ANALYTICS_STORAGE: false
+        GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_STORAGE: false
+        GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_USER_DATA: false
+        GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS: false
+        GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED: false
+        FirebaseAutomaticScreenReportingEnabled: false
+        FirebaseAppDelegateProxyEnabled: false
         CFBundleURLTypes:
           - CFBundleURLName: app.aimasho.diary.invite
             CFBundleURLSchemes: [aimasho]
-        NSCameraUsageDescription: "지금 찍은 사진을 오늘의 사진 일기에 바로 붙입니다."
+        NSCameraUsageDescription: "사진을 찍고 원하는 부분을 잘라 일기에 붙입니다."
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations: {}
@@ -49,20 +68,24 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.aimasho.diary
+        PRODUCT_NAME: DiaryRoll
+        PRODUCT_MODULE_NAME: Aimasho
         CODE_SIGN_ENTITLEMENTS: Aimasho/Support/Aimasho.entitlements
-        CURRENT_PROJECT_VERSION: 2
+        OTHER_LDFLAGS: "$(inherited) -ObjC"
+        CURRENT_PROJECT_VERSION: 14
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UIUserInterfaceStyle: Light
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: DiaryRoll
         SUPPORTS_MACCATALYST: NO
     scheme:
       testTargets: [AimashoTests, AimashoUITests]
   AimashoMac:
     type: application
+    productName: DiaryRoll
     platform: macOS
     info:
       path: Aimasho/Support/Mac-Info.plist
@@ -73,16 +96,17 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: app.aimasho.diary.invite
             CFBundleURLSchemes: [aimasho]
-        CFBundleIconFile: MacIcon.icns
+        CFBundleIconFile: DiaryRoll.icns
     sources:
       - path: Aimasho
         excludes: [Support, AppIcon.xcassets]
-      - path: Aimasho/Support/MacIcon.icns
+      - path: Aimasho/Support/DiaryRoll.icns
         buildPhase: resources
       - path: Aimasho/Support/Localizable
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.aimasho.diary.mac
+        PRODUCT_NAME: DiaryRoll
         ENABLE_HARDENED_RUNTIME: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.photography
     scheme:
@@ -95,6 +119,7 @@ targets:
       - target: Aimasho
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.aimasho.diary.tests
+      TEST_HOST: $(BUILT_PRODUCTS_DIR)/DiaryRoll.app/DiaryRoll
   AimashoUITests:
     type: bundle.ui-testing
     platform: iOS

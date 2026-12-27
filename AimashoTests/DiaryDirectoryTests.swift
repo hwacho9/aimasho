@@ -16,6 +16,93 @@ private actor DirectoryHTTP: DiaryHTTP {
 }
 
 final class DiaryDirectoryTests: XCTestCase {
+    @MainActor
+    func testAvatarChoicesStayWithTheirOwner() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let disk = DiaryDisk(url: url)
+        let guest = DiaryStore(disk: disk, service: nil)
+        let initial = guest.avatars[0]
+        defer { guest.chooseAvatar(initial, uid: nil) }
+        let sun = DiaryAvatar(preset: "sticker-sun")
+        guest.chooseAvatar(sun, uid: nil)
+        let store = DiaryStore(disk: disk, service: nil)
+        XCTAssertEqual(store.avatars[0], sun)
+        let account = AppleAccount(uid: UUID().uuidString, user: "a", needsLogin: false)
+        store.appleAccount = account
+        XCTAssertNil(store.avatars[0])
+        store.chooseAvatar(sun, uid: nil)
+        store.chooseAvatar(DiaryAvatar(preset: "../sun"), uid: account.uid)
+        XCTAssertNil(store.avatars[0])
+        store.chooseAvatar(sun, uid: account.uid)
+        XCTAssertEqual(store.avatars[0], sun)
+        store.appleAccount = AppleAccount(uid: account.uid, user: "a", needsLogin: true)
+        XCTAssertNil(store.avatars[0])
+        store.appleAccount = account
+        XCTAssertEqual(store.avatars[0], sun)
+        store.chooseAvatar(nil, uid: account.uid)
+        XCTAssertNil(store.avatars[0])
+        store.appleAccount = nil
+        XCTAssertEqual(store.avatars[0], sun)
+        DiaryProfile.clearAvatar(uid: account.uid)
+    }
+
+    @MainActor
+    func testAvatarFollowsFriendUIDAcrossSharedBooksAndResets() async throws {
+        #if DEBUG
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AIMASHO_EMULATOR_HOST"] == "127.0.0.1")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = DiaryStore(disk: DiaryDisk(url: root.appendingPathComponent("first.json")),
+                               service: FirebaseDiaryService.forTestingEmulator())
+        let peer = DiaryStore(disk: DiaryDisk(url: root.appendingPathComponent("peer.json")),
+                              service: FirebaseDiaryService.forTestingEmulator())
+        let id = try await owner.createShared(title: "Walk", date: .now, name: "Same")
+        let invite = try await owner.inviteShared(id: id)
+        _ = try await peer.joinShared(token: invite.token, name: "Same")
+        try await owner.syncOnce(id: id)
+        let uid = try XCTUnwrap(owner.avatarOwnerID)
+        let other = try XCTUnwrap(peer.avatarOwnerID)
+        defer { DiaryProfile.clearAvatar(uid: uid); DiaryProfile.clearAvatar(uid: other) }
+        let friend = try XCTUnwrap(peer.book(id)?.sharing?.people[uid])
+        let second = try await owner.createShared(title: "Coffee", date: .now, name: "Same")
+        let secondInvite = try await owner.inviteShared(id: second)
+        _ = try await peer.joinShared(token: secondInvite.token, name: "Same")
+        XCTAssertEqual(peer.book(second)?.sharing?.people[uid], friend)
+        let avatar = DiaryAvatar(preset: "sticker-heart")
+        owner.chooseAvatar(avatar, uid: uid)
+        await owner.refreshAvatars(focus: id)
+        XCTAssertFalse(owner.avatarPending)
+        await peer.refreshAvatars(focus: second)
+        XCTAssertEqual(peer.avatars[friend], avatar)
+        XCTAssertNotEqual(peer.avatars[0], avatar)
+        owner.chooseAvatar(nil, uid: uid)
+        await owner.refreshAvatars(focus: id)
+        await peer.refreshAvatars(focus: id)
+        XCTAssertNil(peer.avatars[friend])
+        #endif
+    }
+
+    func testProfileRequiresOneToTwelveVisibleCharacters() {
+        XCTAssertNil(DiaryProfile.validName(" \n  "))
+        XCTAssertNil(DiaryProfile.validName(" \u{200b}"))
+        XCTAssertNil(DiaryProfile.validName("a\nb"))
+        XCTAssertNil(DiaryProfile.validName("1234567890123"))
+        XCTAssertEqual(DiaryProfile.validName("　はる  "), "はる")
+        XCTAssertEqual(DiaryProfile.validName("👩🏾‍💻12345678901"), "👩🏾‍💻12345678901")
+    }
+
+    func testProfileCacheIsIsolatedPerAccountAndClearedOnLogout() {
+        let first = UUID().uuidString, second = UUID().uuidString
+        DiaryProfile.cache("하루", uid: first)
+        XCTAssertNil(DiaryProfile.cachedName(uid: second))
+        DiaryProfile.cache("はる", uid: second)
+        XCTAssertEqual(DiaryProfile.cachedName(uid: first), "하루")
+        DiaryProfile.cache(nil, uid: first)
+        XCTAssertNil(DiaryProfile.cachedName(uid: first))
+        XCTAssertEqual(DiaryProfile.cachedName(uid: second), "はる")
+        DiaryProfile.cache(nil, uid: second)
+    }
+
     private let documentName = "projects/aimasho/databases/(default)/documents/users/u_1"
     private let identity = DiaryIdentity(uid: "u_1", token: "test.identity.token", expires: .distantFuture)
     private let committed = (200, #"{"writeResults":[{"transformResults":[{"nullValue":null}]}]}"#)

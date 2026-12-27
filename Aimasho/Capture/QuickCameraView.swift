@@ -14,6 +14,7 @@ struct QuickCameraView: View {
     @Environment(\.openURL) private var openURL
     @StateObject private var camera = CameraController()
     @State private var focus: CGPoint?
+    @State private var review: (photo: PreparedPhoto, time: Date)?
 
     var body: some View {
         GeometryReader { proxy in
@@ -22,7 +23,7 @@ struct QuickCameraView: View {
             VStack(spacing: 10) {
                 bar
                 if let sharedTitle {
-                    Label(lang("함께 쓰는 일기 · ", "みんなの日記 · ") + sharedTitle, systemImage: "person.2.fill")
+                    Label(sharedTitle, systemImage: "person.2.fill")
                         .font(.subheadline.bold()).lineLimit(1)
                         .padding(.horizontal, 12).padding(.vertical, 6).background(Theme.teal, in: Capsule())
                         .accessibilityIdentifier("camera.shared")
@@ -46,24 +47,51 @@ struct QuickCameraView: View {
         .foregroundStyle(Theme.paper)
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(camera.busy)
+        .accessibilityHidden(review != nil)
+        .diaryScreen(.camera)
+        .overlay {
+            if let shot = review {
+                PhotoCropEditor(lang: lang, mode: .camera, data: shot.photo.jpeg, crop: PhotoCrop(),
+                                cancel: { review = nil; camera.retake() }) { crop in
+                    let photo = try await Task.detached(priority: .userInitiated) {
+                        try PhotoFiles.cropped(shot.photo, using: crop)
+                    }.value
+                    try Task.checkCancellation()
+                    onShot(photo, shot.time)
+                }
+            }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .active { camera.start() }
+            if phase == .active, review == nil { camera.start() }
             else { camera.stop() }
+        }
+        .onChange(of: camera.state) { _, state in
+            switch state {
+            case .denied, .restricted: DiaryAnalytics.shared.action(.cameraAccessDenied)
+            case .unavailable: DiaryAnalytics.shared.action(.cameraUnavailable)
+            case .interrupted: DiaryAnalytics.shared.action(.cameraInterrupted)
+            case .failed: DiaryAnalytics.shared.action(.cameraStartFailed)
+            case .ready, .loading: break
+            }
+        }
+        .onChange(of: camera.captureFailed) { _, failed in
+            if failed { DiaryAnalytics.shared.action(.cameraCaptureFailed) }
         }
         .onDisappear { camera.stop() }
         .onReceive(events(AVCaptureSession.wasInterruptedNotification)) { _ in
             camera.interrupt(.interrupted)
         }
         .onReceive(events(AVCaptureSession.interruptionEndedNotification)) { _ in
-            if scenePhase == .active { camera.start() }
+            if scenePhase == .active, review == nil { camera.start() }
         }
         .onReceive(events(AVCaptureSession.runtimeErrorNotification)) { _ in
             if scenePhase == .active { camera.interrupt(.failed) }
         }
-        .alert(lang("촬영하지 못했어요", "撮影できませんでした"), isPresented: $camera.captureFailed) {
-            Button(lang("확인", "閉じる"), role: .cancel) {}
+        .alert(lang("촬영하지 못했어요", "撮影できませんでした", "Couldn’t take the photo"), isPresented: $camera.captureFailed) {
+            Button(lang("확인", "閉じる", "OK"), role: .cancel) {}
         } message: {
-            Text(lang("다시 찍거나 보관함에서 사진을 골라 주세요.", "もう一度撮るか、ライブラリから写真を選んでください。"))
+            Text(lang("다시 찍거나 보관함에서 사진을 골라 주세요.", "もう一度撮るか、ライブラリから写真を選んでください。",
+                      "Try again or choose a photo from your library."))
         }
     }
 
@@ -73,10 +101,13 @@ struct QuickCameraView: View {
 
     private var bar: some View {
         HStack {
-            Button(action: onClose) {
+            Button {
+                DiaryAnalytics.shared.action(.cameraClose)
+                onClose()
+            } label: {
                 Image(systemName: "xmark").frame(width: 44, height: 44)
             }
-            .accessibilityLabel(lang("카메라 닫기", "カメラを閉じる"))
+            .accessibilityLabel(lang("카메라 닫기", "カメラを閉じる", "Close camera"))
             .accessibilityIdentifier("camera.close")
             Spacer()
             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -88,15 +119,18 @@ struct QuickCameraView: View {
                 }
             }
             Spacer()
-            Button { camera.flash.toggle() } label: {
+            Button {
+                DiaryAnalytics.shared.action(.cameraFlashToggle)
+                camera.flash.toggle()
+            } label: {
                 Image(systemName: camera.flash ? "bolt.fill" : "bolt.slash.fill")
                     .foregroundStyle(camera.flash ? Theme.gold : Theme.paper)
                     .frame(width: 44, height: 44)
             }
             .opacity(camera.flashAvailable ? 1 : 0)
             .disabled(!camera.flashAvailable)
-            .accessibilityLabel(lang("플래시", "フラッシュ"))
-            .accessibilityValue(camera.flash ? lang("켬", "オン") : lang("끔", "オフ"))
+            .accessibilityLabel(lang("플래시", "フラッシュ", "Flash"))
+            .accessibilityValue(camera.flash ? lang("켬", "オン", "On") : lang("끔", "オフ", "Off"))
             .accessibilityIdentifier("camera.flash")
         }
         .font(.system(size: 18, weight: .semibold))
@@ -125,6 +159,7 @@ struct QuickCameraView: View {
         .contentShape(Rectangle())
         .onTapGesture { point in
             guard camera.state == .ready, !camera.busy else { return }
+            DiaryAnalytics.shared.action(.cameraFocus)
             camera.focus(at: point)
             focus = point
         }
@@ -143,13 +178,20 @@ struct QuickCameraView: View {
         let row = landscape ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 20))
         return VStack(spacing: 9) {
             if !landscape {
-                Text(lang("찍는 순간 일기에 담겨요", "撮ったらそのまま日記へ"))
+                Text(lang("찍고 나서 원하는 크기로 자를 수 있어요", "撮影後にトリミングできます",
+                          "You can crop the photo after you take it."))
                     .font(.subheadline.weight(.medium))
             }
             row {
                 libraryButton
                 Spacer(minLength: 0)
-                Button { camera.shoot(onShot) } label: {
+                Button {
+                    DiaryAnalytics.shared.action(.cameraShutter)
+                    camera.shoot {
+                        DiaryAnalytics.shared.action(.cameraCaptured)
+                        review = ($0, $1)
+                    }
+                } label: {
                     ZStack {
                         Circle().strokeBorder(Theme.paper, lineWidth: 3)
                         Circle().fill(Theme.coral).padding(7)
@@ -157,15 +199,18 @@ struct QuickCameraView: View {
                     }.frame(width: 74, height: 74).contentShape(Circle())
                 }
                 .accessibilityIdentifier("camera.shutter")
-                .accessibilityLabel(lang("촬영하고 일기에 추가", "撮影して日記に追加"))
+                .accessibilityLabel(lang("사진 찍기", "撮影する", "Take photo"))
                 .disabled(camera.state != .ready || camera.busy)
                 Spacer(minLength: 0)
-                Button { camera.flip() } label: {
+                Button {
+                    DiaryAnalytics.shared.action(.cameraFlip)
+                    camera.flip()
+                } label: {
                     Image(systemName: "camera.rotate.fill")
                         .frame(width: 52, height: 52).background(.white.opacity(0.12), in: Circle())
                 }
                 .accessibilityIdentifier("camera.flip")
-                .accessibilityLabel(lang("카메라 전환", "カメラを切り替え"))
+                .accessibilityLabel(lang("카메라 전환", "カメラを切り替え", "Switch camera"))
                 .disabled(!camera.canFlip || camera.busy)
                 .opacity(camera.canFlip ? 1 : 0.28)
             }
@@ -175,13 +220,16 @@ struct QuickCameraView: View {
     }
 
     private var libraryButton: some View {
-        Button(action: onLibrary) {
+        Button {
+            DiaryAnalytics.shared.action(.cameraLibrary)
+            onLibrary()
+        } label: {
             Image(systemName: "photo.stack")
                 .frame(width: 52, height: 52).background(.white.opacity(0.12), in: Circle())
         }
         .disabled(camera.busy)
         .accessibilityIdentifier("camera.library")
-        .accessibilityLabel(lang("보관함에서 선택", "ライブラリから選ぶ"))
+        .accessibilityLabel(lang("보관함에서 선택", "ライブラリから選ぶ", "Choose from library"))
     }
 
     private var fallback: some View {
@@ -191,14 +239,24 @@ struct QuickCameraView: View {
                 Text(camera.state.message(lang)).font(.headline)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 if camera.state == .denied, let settings = URL(string: UIApplication.openSettingsURLString) {
-                    Button(lang("설정 열기", "設定を開く")) { openURL(settings) }
-                        .buttonStyle(ActionPill())
-                        .accessibilityIdentifier("camera.settings")
+                    Button(lang("설정 열기", "設定を開く", "Open Settings")) {
+                        DiaryAnalytics.shared.action(.cameraOpenSettings)
+                        openURL(settings)
+                    }
+                    .buttonStyle(ActionPill())
+                    .accessibilityIdentifier("camera.settings")
                 } else if camera.state == .failed || camera.state == .interrupted {
-                    Button(lang("다시 시도", "再試行")) { camera.start() }.buttonStyle(ActionPill())
+                    Button(lang("다시 시도", "再試行", "Try again")) {
+                        DiaryAnalytics.shared.action(.cameraRetry)
+                        camera.start()
+                    }
+                    .buttonStyle(ActionPill())
                 }
-                Button(action: onLibrary) {
-                    Label(lang("보관함에서 선택", "ライブラリから選ぶ"), systemImage: "photo.stack")
+                Button {
+                    DiaryAnalytics.shared.action(.cameraFallbackLibrary)
+                    onLibrary()
+                } label: {
+                    Label(lang("보관함에서 선택", "ライブラリから選ぶ", "Choose from library"), systemImage: "photo.stack")
                         .frame(minHeight: 44)
                 }.accessibilityIdentifier("camera.fallback.library")
             }

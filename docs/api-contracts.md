@@ -1,6 +1,6 @@
 # aimasho API contracts — MVP Phase 0–9
 
-All callable functions run in `asia-northeast1` and require Firebase Authentication. Anonymous accounts can participate in basic meetup flows. Some operations require registered accounts. The SwiftUI app currently stores its data locally.
+All callable functions run in `asia-northeast1` and require Firebase Authentication. Anonymous accounts can participate in basic meetup flows. Some operations require registered accounts. This page covers the older meetup service. For DiaryRoll personal and shared diaries, see [Firestore and Cloud Functions](./firebase-operations.md).
 
 ## `createMeetup`
 
@@ -90,3 +90,33 @@ Only pairs with saved registered profiles are counted. A pair has at most one co
 `getMyMeetups` lists the signed-in user's meetups. `getMySocialOverview` returns `friends`, `memories`, and `limited` for registered users.
 
 Participants call `getMeetupMemories` with `{ "meetupId" }` to read up to 100 notes, newest updates first. Registered participants who have not declined a completed meetup may call `saveMeetupMemory` with `{ "meetupId", "body" }` to create or replace their own text note (up to 280 characters). `deleteMeetupMemory` takes `{ "meetupId" }` and deletes only the caller's note. These functions do not store photos.
+
+## DiaryRoll place names
+
+The [`sharedDiary` endpoint](../functions/src/diary/service.ts) extends the diary's existing `place` field with independent photo and page names. These fields are supported in production for build 14. Each name fits on one line, with at most 80 graphemes after trimming and 512 UTF-8 bytes before trimming. The API accepts names only.
+
+| Action | Caller | Place fields |
+| --- | --- | --- |
+| `updateAlbum` | Diary owner | `place` sets the location for the whole diary. Omit it to keep the current name or send `""` to clear it. |
+| `add` | Member | Optional `place` sets `photos[].place` on creation. Retrying an existing photo ID preserves the saved name. |
+| `retime` | Photo author | Include `minute` even for a place-only change. Omit `place` to keep it or send `""` to clear it. |
+| `edit` | Member | Send the current `revision` and a full scene. Omit `scene.pagePlaces` to preserve it, send a map such as `{"0":"Station","1":"Beach"}` to replace it for that hour, or send `{}` to clear it. |
+
+Page keys are decimal strings from `"0"` to `"49"`, four photos per page. Moving or removing a photo leaves page names intact on the server. The client sends a separate scene edit to shift or remove page names. Snapshots omit empty names and maps.
+
+## DiaryRoll 앱 내 알림 조회
+
+운영 [`sharedDiary` 함수](../functions/src/diary/service.ts)는 `asia-northeast1`의 HTTPS `POST` 요청을 처리한다. 헤더는 `Authorization: Bearer <Firebase ID token>`과 `Content-Type: application/json`을 사용한다. 본문에는 `{"action":"activity"}`만 보낸다. 계정은 인증 토큰으로 결정한다.
+
+응답의 `items` 배열에는 본인이 볼 수 있는 최근 30일의 알림이 최신순으로 최대 50건 들어간다. 각 항목에는 `id`(알림 UUID), `diaryID`(일기 UUID), `kind`, `createdAt`(Unix 초), `title`(일기 제목), `person`(상대방의 표시 이름)이 있다.
+
+| `kind` | 표시 대상과 추가 필드 |
+| --- | --- |
+| `inviteReceived`, `inviteSent` | 유효한 직접 초대를 받은 사람과 보낸 사람이 각자 확인한다. `expiresAt`은 해당 초대의 만료 시각(Unix 초)이다. |
+| `accepted`, `declined`, `joined` | 일기를 만든 사람이 수락, 거절, 링크 참여를 확인한다. 수락과 참여에는 새 참여자의 `personUID`가 포함된다. 직접 초대가 유효한 동안 링크로 참여해도 `accepted`로 처리한다. |
+| `photo` | 업로드한 사람을 제외한 참여자에게 `personUID`, 묶음에 남은 사진 중 마지막으로 업로드한 사진의 `photoID`, 조회 시점의 촬영 시간대 `hour`(0~23)를 반환한다. 남은 사진이 두 장 이상일 때만 `photoCount`를 포함한다. 모두 삭제되면 항목을 제외한다. |
+| `note`, `sticker`, `both` | 작성자를 제외한 참여자에게 `personUID`, `hour`(0~23), `page`(0~49)를 반환한다. 한 번의 편집에서 두 종류를 추가하면 `both` 한 건으로 묶는다. 새 한마디의 페이지가 없으면 0을 사용한다. |
+
+응답은 `Cache-Control: private, no-store`를 사용한다. 추가 요청 필드는 HTTP 400 `invalid`, 인증 실패는 401 `unauthenticated`, UID별 분당 30회 초과는 429 `limit`으로 응답한다. 오류 본문은 `{"error":"limit"}` 형식이다.
+
+앱은 `{"action":"inbox"}`의 `invitations`로 받은 초대의 유효성을 확인한다. `activity`를 지원하지 않는 서버나 기록에 없는 이전 초대도 처리할 수 있다. 응답할 때는 일기 ID를 `id`로 보내며 `accept`에는 본인의 `name`도 포함한다. `decline`에는 이름을 보내지 않는다. [알림 기록과 접근 권한](./database.md#앱-내-알림-기록)

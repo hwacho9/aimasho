@@ -8,6 +8,12 @@ struct LibraryCalendar: View {
     var onOpen: ((Date, [DiaryBook]) -> Void)? = nil
     private let calendar = Calendar(identifier: .gregorian)
 
+    private var weekdays: [String] {
+        var localized = calendar
+        localized.locale = lang.locale
+        return localized.shortStandaloneWeekdaySymbols
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 0) {
@@ -19,10 +25,11 @@ struct LibraryCalendar: View {
                 arrow(1)
                 Spacer(minLength: 0)
                 Button {
+                    DiaryAnalytics.shared.action(.calendarToday)
                     month = .now
                     selected = onOpen == nil ? calendar.startOfDay(for: month) : nil
                 } label: {
-                    Text(lang("오늘", "今日")).font(.subheadline.bold()).foregroundStyle(Theme.teal)
+                    Text(lang("오늘", "今日", "Today")).font(.subheadline.bold()).foregroundStyle(Theme.teal)
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(Theme.linen, in: Capsule())
                         .frame(minHeight: 44)
@@ -30,8 +37,8 @@ struct LibraryCalendar: View {
                 .accessibilityIdentifier("library.today")
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 0) {
-                ForEach(Array(lang("일월화수목금토", "日月火水木金土")), id: \.self) { name in
-                    Text(String(name)).font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+                ForEach(weekdays, id: \.self) { name in
+                    Text(name).font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
                         .padding(.bottom, 5).accessibilityHidden(true)
                 }
                 ForEach(0..<index.leadingBlanks, id: \.self) { _ in Color.clear }
@@ -53,13 +60,14 @@ struct LibraryCalendar: View {
         Button {
             guard let start = calendar.dateInterval(of: .month, for: month)?.start,
                   let target = calendar.date(byAdding: .month, value: shift, to: start) else { return }
+            DiaryAnalytics.shared.action(shift < 0 ? .calendarPreviousMonth : .calendarNextMonth)
             month = target
             selected = nil
         } label: {
             Image(systemName: shift < 0 ? "chevron.left" : "chevron.right")
                 .font(.callout.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .accessibilityLabel(shift < 0 ? lang("이전 달", "前の月") : lang("다음 달", "次の月"))
+        .accessibilityLabel(shift < 0 ? lang("이전 달", "前の月", "Previous month") : lang("다음 달", "次の月", "Next month"))
         .accessibilityIdentifier(shift < 0 ? "library.previousMonth" : "library.nextMonth")
     }
 
@@ -72,6 +80,7 @@ struct LibraryCalendar: View {
             if let onOpen {
                 onOpen(date, books)
             } else {
+                DiaryAnalytics.shared.action(active ? .calendarClearDay : .calendarSelectDay)
                 selected = active ? nil : date
             }
         } label: {
@@ -109,9 +118,10 @@ struct LibraryCalendar: View {
             .padding(2).frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel((today ? lang("오늘, ", "今日、") : "")
+        .accessibilityLabel((today ? lang("오늘, ", "今日、", "Today, ") : "")
                             + date.formatted(.dateTime.month().day().weekday().locale(lang.locale)))
-        .accessibilityValue(lang("일기 \(books.count)개", "日記\(books.count)件"))
+        .accessibilityValue(lang("일기 \(books.count)개", "日記\(books.count)件",
+                                 lang.count(books.count, "diary", "diaries")))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("library.day.\(number)")
     }
@@ -126,7 +136,7 @@ struct LibraryThumbnail: View {
         Theme.linen
             .overlay {
                 if let image {
-                    image.resizable().scaledToFill()
+                    image.resizable().scaledToFit()
                 } else {
                     PaperTexture(grid: true)
                     Image(systemName: "book.closed")

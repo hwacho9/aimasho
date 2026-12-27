@@ -60,6 +60,7 @@ setGlobalOptions({ region: "asia-northeast1", maxInstances: 10 });
 const db = getFirestore();
 
 export { sharedDiary } from "./diary/service.js";
+export { sendDiaryActivity } from "./diary/apns.js";
 export { getMyMeetups, getMySocialOverview, getMeetupMemories, saveMeetupMemory, deleteMeetupMemory } from "./social/service.js";
 
 // Google Maps Platform does not provide Japanese public-transit timetables to

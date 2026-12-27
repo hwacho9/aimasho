@@ -10,6 +10,7 @@ struct SharedSnapshot: Codable, Equatable, Sendable {
     var members: [SharedMember]
     var photos: [SharedPhoto]
     var scenes: [SharedScene]
+    var place: String?
 }
 
 struct SharedMember: Codable, Equatable, Sendable {
@@ -17,10 +18,47 @@ struct SharedMember: Codable, Equatable, Sendable {
     var name: String
 }
 
+/// Only app artwork or an in-memory thumbnail can be a profile icon.
+struct DiaryAvatar: Codable, Equatable, Sendable {
+    static let presets = (0...3).map { "avatar-\($0)" } + DiarySticker.kinds.map { "sticker-\($0)" }
+
+    let preset: String?
+    let jpeg: Data?
+
+    init(preset: String) {
+        self.preset = preset
+        self.jpeg = nil
+    }
+
+    init(jpeg: Data) {
+        self.preset = nil
+        self.jpeg = jpeg
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        if fields.contains(.preset), !fields.contains(.jpeg) {
+            self.init(preset: try fields.decode(String.self, forKey: .preset))
+        } else if fields.contains(.jpeg), !fields.contains(.preset) {
+            self.init(jpeg: try fields.decode(Data.self, forKey: .jpeg))
+        } else {
+            throw DiaryServiceError.invalidResponse
+        }
+        guard isValid else { throw DiaryServiceError.invalidResponse }
+    }
+
+    var isValid: Bool {
+        if let preset { return jpeg == nil && Self.presets.contains(preset) }
+        guard let jpeg else { return false }
+        return PhotoFiles.isAvatarJPEG(jpeg)
+    }
+}
+
 struct SharedPhoto: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var minute: Int
     var uid: String
+    var place: String?
 }
 
 struct SharedScene: Codable, Equatable, Sendable {
@@ -28,6 +66,8 @@ struct SharedScene: Codable, Equatable, Sendable {
     var title: String
     var notes: [SharedNote]
     var stickers: [DiarySticker]
+    var photoOrder: [UUID]?
+    var pagePlaces: [Int: String]?
 }
 
 struct SharedNote: Identifiable, Codable, Equatable, Sendable {
@@ -53,26 +93,84 @@ struct DiaryInvite: Codable, Equatable, Sendable {
     var expiresAt: Int
 }
 
+struct DiaryRecipient: Codable, Equatable, Sendable {
+    let uid: String
+    let sourceID: UUID
+}
+
+struct DiaryInvitation: Decodable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let title: String
+    let sender: String
+    let expiresAt: Int
+}
+
+struct DiaryActivityItem: Identifiable, Equatable, Codable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case inviteReceived, inviteSent, accepted, declined, joined, photo, note, sticker, both
+    }
+
+    let id: String
+    let diaryID: UUID
+    let kind: Kind
+    let createdAt: Int
+    let title: String
+    let person: String
+    var personUID: String?
+    var hour: Int?
+    var page: Int?
+    var expiresAt: Int?
+    var photoID: UUID?
+    var photoCount: Int?
+}
+
+protocol DiaryActivityService: DiaryService {
+    func activity(uid: String) async throws -> [DiaryActivityItem]
+}
+
+protocol DiaryInvitationService: DiaryService {
+    func create(id: UUID, title: String, date: Int, dayZone: String, name: String,
+                friends: [DiaryRecipient], uid: String, place: String?) async throws -> SharedSnapshot
+    func inviteFriends(id: UUID, uid: String, friends: [DiaryRecipient]) async throws -> [String]
+    func pending(id: UUID, uid: String) async throws -> [String]
+    func inbox(uid: String) async throws -> [DiaryInvitation]
+    func accept(id: UUID, name: String, uid: String) async throws -> SharedSnapshot
+    func decline(id: UUID, uid: String) async throws
+}
+
 enum DiaryServiceError: Error, Equatable, Sendable {
-    case notConfigured, authentication, forbidden, invalidInvite, conflict
+    case notConfigured, authentication, forbidden, invalidInvite, conflict, albumDeleted
     case limit, invalidRequest, unavailable, invalidResponse
 }
 
 protocol DiaryService: Sendable {
-    func userID() async throws -> String
-    func create(id: UUID, title: String, date: Int, dayZone: String, name: String) async throws -> SharedSnapshot
+    func userID(expectedUID: String?) async throws -> String
+    func create(id: UUID, title: String, date: Int, dayZone: String, name: String,
+                place: String?) async throws -> SharedSnapshot
     func invite(id: UUID) async throws -> DiaryInvite
     func preview(token: String) async throws -> DiaryPreview
     func join(token: String, name: String) async throws -> SharedSnapshot
     func read(id: UUID, revision: Int?) async throws -> SharedSnapshot
     func image(id: UUID, photoID: UUID) async throws -> Data
-    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data) async throws -> SharedSnapshot
+    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String?) async throws -> SharedSnapshot
     func remove(id: UUID, photoID: UUID) async throws -> SharedSnapshot
-    func retime(id: UUID, photoID: UUID, minute: Int) async throws -> SharedSnapshot
+    func retime(id: UUID, photoID: UUID, minute: Int, place: String?) async throws -> SharedSnapshot
     func edit(id: UUID, revision: Int, scene: SharedScene) async throws -> SharedSnapshot
 }
 
-actor FirebaseDiaryService: DiaryService {
+protocol DiaryAvatarService: DiaryService {
+    func avatar(uid: String) async throws -> DiaryAvatar?
+    func setAvatar(_ avatar: DiaryAvatar?, uid: String) async throws
+    func avatars(id: UUID, uid: String) async throws -> [String: DiaryAvatar]
+}
+
+protocol DiaryAlbumService: DiaryService {
+    func updateAlbum(id: UUID, revision: Int, title: String, date: Int, dayZone: String, uid: String,
+                     place: String?) async throws -> SharedSnapshot
+    func deleteAlbum(id: UUID, revision: Int, uid: String) async throws
+}
+
+actor FirebaseDiaryService: DiaryAvatarService, DiaryAlbumService {
     private let backend: DiaryBackend
     private let credentials: any DiaryCredentials
     private let http: any DiaryHTTP
@@ -90,13 +188,74 @@ actor FirebaseDiaryService: DiaryService {
 
     static func configured() -> FirebaseDiaryService? { live }
 
+    // A reset sends an explicit null. A missing field must never clear a cached icon.
+    private struct AvatarValue: Codable {
+        let icon: DiaryAvatar?
+        init(_ icon: DiaryAvatar?) { self.icon = icon }
+        init(from decoder: Decoder) throws { icon = try Optional<DiaryAvatar>(from: decoder) }
+        func encode(to encoder: Encoder) throws { try icon.encode(to: encoder) }
+    }
+
     #if DEBUG
-    static func forTestingEmulator() -> FirebaseDiaryService {
-        actor MemoryCredentials: DiaryCredentials {
-            var refresh: String?
-            func load() -> String? { refresh }
-            func save(_ token: String) { refresh = token }
-            func remove() { refresh = nil }
+    private actor MemoryCredentials: DiaryCredentials {
+        var refresh: String?
+        init(_ refresh: String? = nil) { self.refresh = refresh }
+        func load() -> String? { refresh }
+        func save(_ token: String) { refresh = token }
+        func remove() { refresh = nil }
+    }
+
+    static func forTestingProfile() -> FirebaseDiaryService {
+        actor ProfileHTTP: DiaryHTTP {
+            var user = ["localId": "profile-test"]
+
+            func send(_ request: URLRequest) throws -> (Data, Int) {
+                switch request.url?.path {
+                case "/v1/token":
+                    let token = ["user_id": "profile-test", "id_token": "test-id",
+                                 "refresh_token": "test-refresh", "expires_in": "3600"]
+                    return (try JSONEncoder().encode(token), 200)
+                case "/v1/accounts:lookup":
+                    return (try JSONEncoder().encode(["users": [user]]), 200)
+                case "/v1/accounts:update":
+                    struct Update: Decodable { let displayName: String }
+                    user["displayName"] = try JSONDecoder().decode(Update.self, from: request.httpBody ?? Data()).displayName
+                    return (try JSONEncoder().encode(user), 200)
+                case "/v1/projects/aimasho/databases/(default)/documents/users/profile-test":
+                    return (Data(), 404) // No shared books yet.
+                case "/sharedDiary":
+                    struct Command: Decodable { let action: String }
+                    let data = request.httpBody ?? Data()
+                    let preferences = UserDefaults.diaryPreferences
+                    let key = "uiTest.server.avatar"
+                    switch try JSONDecoder().decode(Command.self, from: data).action {
+                    case "avatar": break
+                    case "setAvatar":
+                        struct Update: Decodable { let avatar: AvatarValue }
+                        let icon = try JSONDecoder().decode(Update.self, from: data).avatar.icon
+                        preferences.set(try icon.map { try JSONEncoder().encode($0) }, forKey: key)
+                    default: throw URLError(.unsupportedURL)
+                    }
+                    let icon = try preferences.data(forKey: key).map { try JSONDecoder().decode(DiaryAvatar.self, from: $0) }
+                    return (try JSONEncoder().encode(["avatar": AvatarValue(icon)]), 200)
+                default: throw URLError(.unsupportedURL)
+                }
+            }
+        }
+        let account = AppleSession(uid: "profile-test", user: "apple-profile-test", refresh: "test-refresh")
+        return FirebaseDiaryService(backend: .production(apiKey: "offline-profile-test")!,
+                                    credentials: MemoryCredentials(try? account.encoded()), http: ProfileHTTP())
+    }
+
+    static func forTestingEmulator(offlineWelcome: Bool = false) -> FirebaseDiaryService {
+        if offlineWelcome {
+            struct Offline: DiaryHTTP {
+                func send(_ request: URLRequest) async throws -> (Data, Int) {
+                    throw URLError(.notConnectedToInternet)
+                }
+            }
+            return FirebaseDiaryService(backend: .production(apiKey: "offline-welcome-test")!,
+                                        credentials: MemoryCredentials(), http: Offline())
         }
         return FirebaseDiaryService(backend: .emulator, credentials: MemoryCredentials(), http: DiaryURLSession())
     }
@@ -109,9 +268,10 @@ actor FirebaseDiaryService: DiaryService {
     }
 
     // Concurrent reads, uploads and invite requests must reuse a single anonymous identity.
-    private func identity(rejected: String? = nil) async throws -> DiaryIdentity {
+    private func identity(rejected: String? = nil, expectedUID: String? = nil) async throws -> DiaryIdentity {
         try Task.checkCancellation()
         guard !changingAccount else { throw AppleLoginError.busy }
+        if let expectedUID, let session, session.uid != expectedUID { throw DiaryServiceError.authentication }
         let started = generation
         if let signingIn {
             let fresh = try await signingIn.value
@@ -120,7 +280,7 @@ actor FirebaseDiaryService: DiaryService {
         }
         if let session, session.token != rejected, session.expires.timeIntervalSinceNow > 60 { return session }
         let task = Task { [backend, credentials, http, session] in
-            try await backend.signIn(credentials: credentials, http: http, expectedUID: session?.uid)
+            try await backend.signIn(credentials: credentials, http: http, expectedUID: session?.uid ?? expectedUID)
         }
         signingIn = task
         defer { signingIn = nil }
@@ -130,7 +290,12 @@ actor FirebaseDiaryService: DiaryService {
         return fresh
     }
 
-    func userID() async throws -> String { try await identity().uid }
+    func userID(expectedUID: String? = nil) async throws -> String {
+        let uid = try await identity(expectedUID: expectedUID).uid
+        // A concurrent caller may have started authentication without an archive.
+        guard expectedUID == nil || expectedUID == uid else { throw DiaryServiceError.authentication }
+        return uid
+    }
 
     nonisolated var supportsApple: Bool { backend.supportsApple }
 
@@ -189,6 +354,36 @@ actor FirebaseDiaryService: DiaryService {
         session = nil
     }
 
+    func profileName(uid: String) async throws -> String? {
+        try await profile(uid: uid, setting: nil)
+    }
+
+    func updateProfileName(_ name: String, uid: String) async throws {
+        guard DiaryProfile.validName(name) == name else { throw DiaryServiceError.invalidRequest }
+        _ = try await profile(uid: uid, setting: name)
+    }
+
+    private func profile(uid: String, setting name: String?) async throws -> String? {
+        let started = generation
+        guard supportsApple, !changingAccount, let account = try await appleAccount(),
+              !account.needsLogin, account.uid == uid else { throw DiaryServiceError.authentication }
+        var rejected: String?
+        while true {
+            guard !changingAccount, started == generation else { throw DiaryServiceError.authentication }
+            let auth = try await identity(rejected: rejected, expectedUID: uid)
+            guard !changingAccount, started == generation, auth.uid == uid else { throw DiaryServiceError.authentication }
+            let result: String?
+            do {
+                result = try await backend.profile(as: auth, setting: name, http: http)
+            } catch DiaryServiceError.authentication where rejected == nil {
+                rejected = auth.token
+                continue
+            }
+            guard !changingAccount, started == generation else { throw DiaryServiceError.authentication }
+            return result
+        }
+    }
+
     func directory(ids: Set<UUID>, uid: String) async throws -> Set<UUID> {
         guard supportsApple, let account = try await appleAccount(), !account.needsLogin, account.uid == uid else {
             throw DiaryServiceError.authentication
@@ -208,15 +403,23 @@ actor FirebaseDiaryService: DiaryService {
         var date: Int?
         var dayZone: String?
         var name: String?
+        var place: String?
         var token: String?
         var revision: Int?
         var photoID: UUID?
         var minute: Int?
         var jpeg: Data?
         var scene: SharedScene?
+        var friends: [DiaryRecipient]?
+        var reusable: Bool?
+        var avatar: AvatarValue?
+        var installation: UUID?
+        var device: DiaryDevice??
     }
 
-    private func send<Response: Decodable>(_ body: Request) async throws -> Response {
+    private struct Failure: Decodable { let error: String }
+
+    private func send<Response: Decodable>(_ body: Request, expectedUID: String? = nil) async throws -> Response {
         var request = URLRequest(url: backend.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -224,13 +427,14 @@ actor FirebaseDiaryService: DiaryService {
         var rejected: String?
         let started = generation
         while true {
-            let auth = try await identity(rejected: rejected)
-            guard started == generation else { throw DiaryServiceError.authentication }
+            let auth = try await identity(rejected: rejected, expectedUID: expectedUID)
+            guard !changingAccount, started == generation, expectedUID == nil || auth.uid == expectedUID
+            else { throw DiaryServiceError.authentication }
             let token = auth.token
             try Task.checkCancellation()
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (data, status) = try await http.send(request)
-            guard started == generation else { throw DiaryServiceError.authentication }
+            guard !changingAccount, started == generation else { throw DiaryServiceError.authentication }
             switch status {
             case 200:
                 guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
@@ -242,19 +446,70 @@ actor FirebaseDiaryService: DiaryService {
             case 400: throw DiaryServiceError.invalidRequest
             case 403: throw DiaryServiceError.forbidden
             case 409: throw DiaryServiceError.conflict
-            case 410: throw DiaryServiceError.invalidInvite
+            case 410:
+                if let failure = try? JSONDecoder().decode(Failure.self, from: data), failure.error == "album-deleted" {
+                    throw DiaryServiceError.albumDeleted
+                }
+                throw DiaryServiceError.invalidInvite
             case 413, 429: throw DiaryServiceError.limit
             default: throw DiaryServiceError.unavailable
             }
         }
     }
 
-    func create(id: UUID, title: String, date: Int, dayZone: String, name: String) async throws -> SharedSnapshot {
-        try await send(Request(action: "create", id: id, title: title, date: date, dayZone: dayZone, name: name))
+    private struct AvatarReply: Decodable { let avatar: AvatarValue }
+
+    func setNotifications(_ device: DiaryDevice?, installation: UUID, uid: String) async throws {
+        struct Reply: Decodable { let registered: Bool }
+        // An explicit null removes only this installation. Other commands omit the field.
+        let request = Request(action: "notifications", installation: installation, device: .some(device))
+        let result: Reply = try await send(request, expectedUID: uid)
+        guard result.registered == (device != nil) else { throw DiaryServiceError.invalidResponse }
+    }
+
+    func avatar(uid: String) async throws -> DiaryAvatar? {
+        let result: AvatarReply = try await send(Request(action: "avatar"), expectedUID: uid)
+        return result.avatar.icon
+    }
+
+    func setAvatar(_ avatar: DiaryAvatar?, uid: String) async throws {
+        guard avatar?.isValid != false else { throw DiaryServiceError.invalidRequest }
+        let request = Request(action: "setAvatar", avatar: AvatarValue(avatar))
+        let result: AvatarReply = try await send(request, expectedUID: uid)
+        guard result.avatar.icon == avatar else { throw DiaryServiceError.invalidResponse }
+    }
+
+    func avatars(id: UUID, uid: String) async throws -> [String: DiaryAvatar] {
+        struct Entry: Decodable { let uid: String; let avatar: AvatarValue }
+        struct Reply: Decodable { let avatars: [Entry] }
+        let result: Reply = try await send(Request(action: "avatars", id: id), expectedUID: uid)
+        let members = Set(result.avatars.map(\.uid))
+        guard (1...8).contains(members.count), members.count == result.avatars.count,
+              members.contains(uid), members.allSatisfy({ (1...128).contains($0.count) })
+        else { throw DiaryServiceError.invalidResponse }
+        return result.avatars.reduce(into: [:]) { $0[$1.uid] = $1.avatar.icon }
+    }
+
+    func create(id: UUID, title: String, date: Int, dayZone: String, name: String,
+                place: String? = nil) async throws -> SharedSnapshot {
+        try await send(Request(action: "create", id: id, title: title, date: date,
+                               dayZone: dayZone, name: name, place: place))
+    }
+
+    func updateAlbum(id: UUID, revision: Int, title: String, date: Int, dayZone: String, uid: String,
+                     place: String? = nil) async throws -> SharedSnapshot {
+        try await send(Request(action: "updateAlbum", id: id, title: title, date: date,
+                               dayZone: dayZone, place: place, revision: revision), expectedUID: uid)
+    }
+
+    func deleteAlbum(id: UUID, revision: Int, uid: String) async throws {
+        struct Deletion: Decodable { let deleted: Bool; let id: UUID }
+        let reply: Deletion = try await send(Request(action: "deleteAlbum", id: id, revision: revision), expectedUID: uid)
+        guard reply.deleted, reply.id == id else { throw DiaryServiceError.invalidResponse }
     }
 
     func invite(id: UUID) async throws -> DiaryInvite {
-        try await send(Request(action: "invite", id: id))
+        try await send(Request(action: "invite", id: id, reusable: true))
     }
 
     func preview(token: String) async throws -> DiaryPreview {
@@ -275,19 +530,75 @@ actor FirebaseDiaryService: DiaryService {
         return result.jpeg
     }
 
-    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data) async throws -> SharedSnapshot {
-        try await send(Request(action: "add", id: id, photoID: photoID, minute: minute, jpeg: jpeg))
+    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String? = nil) async throws -> SharedSnapshot {
+        try await send(Request(action: "add", id: id, place: place, photoID: photoID, minute: minute, jpeg: jpeg))
     }
 
     func remove(id: UUID, photoID: UUID) async throws -> SharedSnapshot {
         try await send(Request(action: "remove", id: id, photoID: photoID))
     }
 
-    func retime(id: UUID, photoID: UUID, minute: Int) async throws -> SharedSnapshot {
-        try await send(Request(action: "retime", id: id, photoID: photoID, minute: minute))
+    func retime(id: UUID, photoID: UUID, minute: Int, place: String? = nil) async throws -> SharedSnapshot {
+        try await send(Request(action: "retime", id: id, place: place, photoID: photoID, minute: minute))
     }
 
     func edit(id: UUID, revision: Int, scene: SharedScene) async throws -> SharedSnapshot {
         try await send(Request(action: "edit", id: id, revision: revision, scene: scene))
+    }
+}
+
+extension FirebaseDiaryService: DiaryActivityService {
+    func activity(uid: String) async throws -> [DiaryActivityItem] {
+        struct Reply: Decodable { let items: [DiaryActivityItem] }
+        let result: Reply = try await send(Request(action: "activity"), expectedUID: uid)
+        guard result.items.count <= 50, Set(result.items.map(\.id)).count == result.items.count, result.items.allSatisfy({
+            (1...512).contains($0.id.utf8.count) && (0..<24).contains($0.hour ?? 0) &&
+                (0..<50).contains($0.page ?? 0) && (0...253_402_300_799).contains($0.createdAt) &&
+                ($0.kind != .photo || ($0.photoID != nil && $0.personUID != nil && $0.hour != nil &&
+                    (1...200).contains($0.photoCount ?? 1))) &&
+                (0...253_402_300_799).contains($0.expiresAt ?? 0)
+        }) else { throw DiaryServiceError.invalidResponse }
+        return result.items
+    }
+}
+
+extension FirebaseDiaryService: DiaryInvitationService {
+    func create(id: UUID, title: String, date: Int, dayZone: String, name: String,
+                friends: [DiaryRecipient], uid: String, place: String? = nil) async throws -> SharedSnapshot {
+        try await send(Request(action: "create", id: id, title: title, date: date,
+                               dayZone: dayZone, name: name, place: place, friends: friends), expectedUID: uid)
+    }
+
+    func inviteFriends(id: UUID, uid: String, friends: [DiaryRecipient]) async throws -> [String] {
+        try await pendingRecipients(Request(action: "inviteFriends", id: id, friends: friends), uid: uid)
+    }
+
+    func pending(id: UUID, uid: String) async throws -> [String] {
+        try await pendingRecipients(Request(action: "pending", id: id), uid: uid)
+    }
+
+    private func pendingRecipients(_ request: Request, uid: String) async throws -> [String] {
+        struct Reply: Decodable { let recipients: [String] }
+        let result: Reply = try await send(request, expectedUID: uid)
+        guard result.recipients.count <= 7, Set(result.recipients).count == result.recipients.count,
+              result.recipients.allSatisfy({ $0 != uid && (1...128).contains($0.count) })
+        else { throw DiaryServiceError.invalidResponse }
+        return result.recipients
+    }
+
+    func inbox(uid: String) async throws -> [DiaryInvitation] {
+        struct Reply: Decodable { let invitations: [DiaryInvitation] }
+        let result: Reply = try await send(Request(action: "inbox"), expectedUID: uid)
+        return result.invitations
+    }
+
+    func accept(id: UUID, name: String, uid: String) async throws -> SharedSnapshot {
+        try await send(Request(action: "accept", id: id, name: name), expectedUID: uid)
+    }
+
+    func decline(id: UUID, uid: String) async throws {
+        struct Reply: Decodable { let id: UUID; let declined: Bool }
+        let result: Reply = try await send(Request(action: "decline", id: id), expectedUID: uid)
+        guard result.declined, result.id == id else { throw DiaryServiceError.invalidResponse }
     }
 }

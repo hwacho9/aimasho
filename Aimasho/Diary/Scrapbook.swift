@@ -78,6 +78,31 @@ struct Tape: View {
     }
 }
 
+/// Fit the paper to the saved crop. A narrow photo may need a little extra paper
+/// for its caption, but the image itself must never be stretched or cropped again.
+struct FittedPhoto: View {
+    private let image: Image
+    let size: CGSize
+
+    init(_ pixels: CGImage?, width: CGFloat, height: CGFloat,
+         minimumWidth: CGFloat = 0, minimumHeight: CGFloat = 0) {
+        image = pixels.map { Image(decorative: $0, scale: 1) } ?? Image(systemName: "photo")
+        let bounds = CGSize(width: max(1, width), height: max(1, height))
+        guard let pixels else {
+            size = bounds
+            return
+        }
+        let w = CGFloat(pixels.width), h = CGFloat(pixels.height)
+        let scale = min(bounds.width / w, bounds.height / h)
+        size = CGSize(width: min(bounds.width, max(minimumWidth, w * scale)),
+                      height: min(bounds.height, max(minimumHeight, h * scale)))
+    }
+
+    var body: some View {
+        image.resizable().scaledToFit().frame(width: size.width, height: size.height)
+    }
+}
+
 /// The editor and the printed page use the same card centers, rotations and order.
 struct ScrapbookSlot {
     let width: CGFloat
@@ -91,17 +116,18 @@ struct ScrapbookSlot {
         if count <= 2 {
             let solo = count == 1
             left = index == 0
-            width = area.width * (solo ? 0.8 : 0.525)
-            height = min(area.height * 0.8, area.width * 0.52 + 31)
+            // Leave room for the tilt so a landscape shot can't cover its neighbor.
+            width = area.width * (solo ? 0.8 : 0.44)
+            height = area.height * (solo ? 0.88 : 0.8)
             x = area.minX + area.width * (solo ? 0.50 : left ? 0.266 : 0.735)
             y = area.minY + area.height * (solo ? 0.50 : left ? 0.445 : 0.55)
             angle = solo ? -3 : left ? -5 : 5
         } else {
-            // Three frames give the first shot a panorama. Four keep the same two rows.
+            // With three photos the first gets the full row, whatever its aspect ratio.
             let panorama = count == 3 && index == 0
             let bottom = index >= count - 2
             left = panorama || (count - index).isMultiple(of: 2)
-            width = area.width * (panorama ? 0.87 : 0.485)
+            width = area.width * (panorama ? 0.87 : 0.47)
             height = area.height * 0.44
             x = area.minX + area.width * (panorama ? 0.5 : left ? 0.25 : 0.75)
             y = area.minY + area.height * ((bottom ? 0.76 : 0.25) + (panorama ? 0 : left ? -0.01 : 0.01))
@@ -110,35 +136,216 @@ struct ScrapbookSlot {
     }
 }
 
+struct PhotoDrag {
+    let id: UUID
+    let translation: CGSize
+    let target: UUID?
+}
+
+#if os(iOS)
+typealias PhotoDragState = Binding<PhotoDrag?>
+
+// Wait for a stationary hold before taking the touch away from the diary's scroll view.
+private struct PhotoTouch: UIViewRepresentable {
+    let tap: () -> Void
+    let hold: (CGSize, CGPoint, Bool) -> Void
+    let cancel: () -> Void
+
+    final class Surface: UIView {
+        var actions: PhotoTouch?
+        private var start: CGPoint?
+
+        @objc func tapped() { actions?.tap() }
+
+        @objc func pressed(_ press: UILongPressGestureRecognizer) {
+            // The card itself moves and rotates as it is lifted.
+            let point = press.location(in: window)
+            switch press.state {
+            case .began: start = point
+            case .changed, .ended: break
+            default:
+                start = nil
+                actions?.cancel()
+                return
+            }
+            guard let start else { return }
+            let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
+            actions?.hold(delta, point, press.state == .ended)
+            if press.state == .ended { self.start = nil }
+        }
+    }
+
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        let press = UILongPressGestureRecognizer(target: view, action: #selector(Surface.pressed(_:)))
+        press.minimumPressDuration = 0.35
+        let tap = UITapGestureRecognizer(target: view, action: #selector(Surface.tapped))
+        tap.require(toFail: press)
+        view.addGestureRecognizer(press)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) { view.actions = self }
+}
+#else
+typealias PhotoDragState = GestureState<PhotoDrag?>
+#endif
+
 private struct PastedPhoto: View {
     let lang: Language
+    let book: DiaryBook
     let photo: DiaryPhoto
+    let pagePhotos: [DiaryPhoto]
+    let picture: FittedPhoto
+    let area: CGRect
+    let drag: PhotoDragState?
     let first: Bool
-    let width: CGFloat
-    let height: CGFloat
     let action: (DiaryAction) -> Void
+    @State private var removing = false
+    @State private var showingActions = false
+
+    private var width: CGFloat { picture.size.width + 11 }
+    private var author: String { book.participantName(photo.person, lang: lang) }
+
+    @ViewBuilder private var photoActions: some View {
+        if let position = pagePhotos.firstIndex(where: { $0.id == photo.id }) {
+            if position > 0 {
+                Button { action(.swapPhotos(photo.id, pagePhotos[position - 1].id)) } label: {
+                    Label(lang("앞 사진과 자리 바꾸기", "前の写真と入れ替える", "Swap with previous photo"), systemImage: "arrow.backward")
+                }
+            }
+            if position + 1 < pagePhotos.count {
+                Button { action(.swapPhotos(photo.id, pagePhotos[position + 1].id)) } label: {
+                    Label(lang("뒤 사진과 자리 바꾸기", "次の写真と入れ替える", "Swap with next photo"), systemImage: "arrow.forward")
+                }
+            }
+        }
+        if book.canEditPhoto(photo) {
+            Button(role: .destructive) {
+                DiaryAnalytics.shared.action(.photoDeleteRequest)
+                removing = true
+            } label: {
+                Label(lang("사진 삭제", "写真を削除", "Delete photo"), systemImage: "trash")
+            }
+            .accessibilityIdentifier("diary.photo.delete")
+        }
+    }
+
+    private func target(at point: CGPoint) -> UUID? {
+        guard area.contains(point) else { return nil }
+        for (index, other) in pagePhotos.enumerated() where other.id != photo.id {
+            let slot = ScrapbookSlot(index: index, count: pagePhotos.count, in: area)
+            let local = CGPoint(x: point.x - slot.x, y: point.y - slot.y)
+                .applying(CGAffineTransform(rotationAngle: -slot.angle * .pi / 180))
+            if abs(local.x) <= slot.width / 2, abs(local.y) <= slot.height / 2 { return other.id }
+        }
+        return nil
+    }
+
+    private func finishHold(_ delta: CGSize, at point: CGPoint?) {
+        if hypot(delta.width, delta.height) < 10 {
+            DiaryAnalytics.shared.action(.photoActionsOpen)
+            showingActions = true
+        } else if let point, let other = target(at: point) {
+            action(.swapPhotos(photo.id, other))
+        } else {
+            DiaryAnalytics.shared.action(.photoDragMiss)
+        }
+    }
+
+    #if os(iOS)
+    private func photoTouch(_ drag: PhotoDragState) -> some View {
+        func clearDrag() {
+            if drag.wrappedValue?.id == photo.id { drag.wrappedValue = nil }
+        }
+        return GeometryReader { proxy in
+            let window = proxy.frame(in: .global)
+            let local = proxy.frame(in: .named(book.id))
+            PhotoTouch(tap: { action(.photo(photo.id)) }, hold: { delta, point, ended in
+                let location = CGPoint(x: point.x - window.minX + local.minX,
+                                       y: point.y - window.minY + local.minY)
+                if ended {
+                    clearDrag()
+                    finishHold(delta, at: location)
+                } else {
+                    drag.wrappedValue = PhotoDrag(id: photo.id, translation: delta, target: target(at: location))
+                }
+            }, cancel: clearDrag)
+        }
+        .onDisappear(perform: clearDrag)
+    }
+    #else
+    private func photoGesture(_ drag: PhotoDragState) -> some Gesture {
+        let hold = LongPressGesture(minimumDuration: 0.35, maximumDistance: 10)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(book.id)))
+            .updating(drag) { value, state, _ in
+                guard case .second(true, let movement) = value else { return }
+                state = PhotoDrag(id: photo.id, translation: movement?.translation ?? .zero,
+                                  target: movement.flatMap { target(at: $0.location) })
+            }
+        return hold.simultaneously(with: TapGesture()).onEnded { result in
+            guard case .second(true, let movement)? = result.first else {
+                if result.second != nil { action(.photo(photo.id)) }
+                return
+            }
+            finishHold(movement?.translation ?? .zero, at: movement?.location)
+        }
+    }
+    #endif
+
+    @ViewBuilder private var imageButton: some View {
+        let button = picture
+            .contentShape(Rectangle())
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(author + " " + photo.time)
+            .accessibilityIdentifier("diary.photo." + photo.time)
+            .accessibilityAction { action(.photo(photo.id)) }
+            .accessibilityActions { photoActions }
+        if pagePhotos.count > 1, let drag {
+            button
+                .accessibilityHint(lang("길게 눌러 다른 사진 위로 끌면 자리가 바뀌어요", "長押ししてほかの写真に重ねると入れ替わります",
+                                        "Touch and hold a photo, then drag it onto another to swap them."))
+                #if os(iOS)
+                .overlay { photoTouch(drag) }
+                #else
+                .gesture(photoGesture(drag))
+                #endif
+                .confirmationDialog(lang("사진을 길게 눌러 다른 사진 위로 끌어보세요", "写真を長押ししてほかの写真に重ねてください",
+                                         "Touch and hold a photo, then drag it onto another."),
+                                    isPresented: $showingActions, titleVisibility: .visible) {
+                    photoActions
+                    Button(lang("취소", "キャンセル", "Cancel"), role: .cancel) {
+                        DiaryAnalytics.shared.action(.photoActionsCancel)
+                    }
+                }
+        } else if drag != nil {
+            button.onTapGesture { action(.photo(photo.id)) }.contextMenu { photoActions }
+        } else {
+            picture
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            Button { action(.photo(photo.id)) } label: {
-                (PhotoFiles.image(photo.source) ?? Image(systemName: "photo"))
-                    .resizable().scaledToFill().frame(width: width - 11, height: height - 41)
-                    .clipped().contentShape(Rectangle())
-            }
-            .accessibilityLabel(lang.name(photo.person) + " " + photo.time)
-            .accessibilityIdentifier("diary.photo." + photo.time)
+            imageButton
+                .photoDeleteConfirmation(lang: lang, shared: book.sharing != nil, isPresented: $removing) {
+                    action(.removePhoto(photo.id))
+                }
             HStack(spacing: 4) {
                 if !first { Spacer(minLength: 0) }
-                if width >= 128 { AvatarView(person: photo.person, size: 18) }
-                Text(lang.name(photo.person)).font(.system(size: 12, weight: .bold))
+                if photo.place != nil {
+                    Image(systemName: "mappin").font(.caption.bold()).foregroundStyle(Theme.teal)
+                } else if width >= 128 { AvatarView(person: photo.person, size: 18, name: author) }
+                Text(author).font(.system(size: 12, weight: .bold))
                 Text(photo.time).font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.muted).fixedSize()
                 if first { Spacer(minLength: 0) }
             }
-            .lineLimit(1).padding(.horizontal, 3).frame(height: 29)
+            .lineLimit(1).padding(.horizontal, 3).frame(width: picture.size.width, height: 29)
         }
         .padding(5.5)
-        .frame(width: width, height: height)
         .background(.white, in: RoundedRectangle(cornerRadius: 2))
         .shadow(color: .black.opacity(0.17), radius: 3.5, y: 3)
         .overlay(alignment: .top) {
@@ -154,7 +361,7 @@ private struct PastedPhoto: View {
                     .background(Theme.paper, in: Circle()).shadow(color: .black.opacity(0.2), radius: 2, y: 1)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel(lang.name(photo.person) + " " + (photo.isPick ? lang("별표 떼기", "星を外す") : lang("별표 붙이기", "星をつける")))
+            .accessibilityLabel(author + " " + (photo.isPick ? lang("별표 떼기", "星を外す", "Remove star") : lang("별표 붙이기", "星をつける", "Add star")))
             .accessibilityAddTraits(photo.isPick ? .isSelected : [])
             .accessibilityIdentifier("diary.star." + photo.time)
             .padding(3)
@@ -189,14 +396,14 @@ private struct MovableSticker: View {
                 .updating($drag) { value, state, _ in state = value.translation }
                 .onEnded { value in action(.move(moved(value.translation))) })
             .accessibilityLabel(name)
-            .accessibilityAction(named: lang("떼기", "はがす")) { action(.unstick(item.id)) }
+            .accessibilityAction(named: lang("떼기", "はがす", "Remove")) { action(.unstick(item.id)) }
             .overlay(alignment: .topTrailing) {
                 if editing {
                     Button { action(.unstick(item.id)) } label: {
                         Image(systemName: "xmark.circle.fill")
                             .symbolRenderingMode(.palette).foregroundStyle(.white, Theme.ink)
                             .font(.system(size: 23)).frame(width: 37, height: 37)
-                    }.accessibilityLabel(name + lang(" 떼기", "をはがす")).offset(x: 9, y: -10)
+                    }.accessibilityLabel(lang("\(name) 떼기", "\(name)をはがす", "Remove \(name)")).offset(x: 9, y: -10)
                 }
             }
             .position(x: staged.x * size.width, y: staged.y * size.height)
@@ -205,9 +412,13 @@ private struct MovableSticker: View {
 
 struct PhotoSpread: View {
     let lang: Language
+    let book: DiaryBook
     let photos: [DiaryPhoto]
     let stickers: [DiarySticker]
     let editing: Bool
+    let preview: Bool
+    // Static renders and neighboring sheets need just the pictures, without UIKit touch surfaces.
+    let drag: PhotoDragState?
     let action: (DiaryAction) -> Void
 
     var body: some View {
@@ -219,7 +430,7 @@ struct PhotoSpread: View {
                     Button { action(.add) } label: {
                         VStack(spacing: 11) {
                             Image(systemName: "photo.badge.plus").font(.system(size: 32, weight: .light))
-                            Text(lang("사진을 한 장 또는 여러 장 골라보세요", "写真を一枚でも、何枚でも"))
+                            Text(lang("사진을 한 장 또는 여러 장 골라보세요", "写真を一枚でも、何枚でも", "Choose one or more photos"))
                                 .font(.subheadline).multilineTextAlignment(.center)
                         }
                         .padding().frame(width: w * 0.91, height: h * 0.75)
@@ -229,11 +440,28 @@ struct PhotoSpread: View {
                     }
                 }
                 ForEach(Array(photos.enumerated()), id: \.element.id) { index, picture in
-                    let slot = ScrapbookSlot(index: index, count: photos.count, in: CGRect(origin: .zero, size: geo.size))
-                    PastedPhoto(lang: lang, photo: picture, first: slot.left,
-                                width: slot.width, height: slot.height, action: action)
-                        .rotationEffect(.degrees(slot.angle))
+                    let area = CGRect(origin: .zero, size: geo.size)
+                    let slot = ScrapbookSlot(index: index, count: photos.count, in: area)
+                    let fitted = FittedPhoto(PhotoFiles.raster(picture.source, preview: preview),
+                                             width: slot.width - 11, height: slot.height - 40,
+                                             minimumWidth: 88, minimumHeight: 44)
+                    let lifted = drag?.wrappedValue?.id == picture.id
+                    let highlighted = drag?.wrappedValue?.target == picture.id
+                    PastedPhoto(lang: lang, book: book, photo: picture, pagePhotos: editing ? [] : photos,
+                                picture: fitted, area: area, drag: drag, first: slot.left, action: action)
+                        .overlay {
+                            if highlighted {
+                                RoundedRectangle(cornerRadius: 3).stroke(Theme.teal, lineWidth: 3).allowsHitTesting(false)
+                            }
+                        }
+                        .rotationEffect(.degrees(lifted ? 0 : slot.angle))
+                        .scaleEffect(lifted ? 1.05 : 1)
+                        .shadow(color: .black.opacity(lifted ? 0.22 : 0), radius: 9, y: 6)
+                        .opacity(lifted && drag?.wrappedValue?.target != nil ? 0.65 : 1)
+                        .offset(lifted ? drag?.wrappedValue?.translation ?? .zero : .zero)
                         .position(x: slot.x, y: slot.y)
+                        .zIndex(lifted ? 1 : 0)
+                        .animation(.snappy(duration: 0.28), value: index)
                 }
                 ForEach(stickers) { item in
                     MovableSticker(item: item, lang: lang, size: geo.size, editing: editing, action: action)
@@ -242,6 +470,12 @@ struct PhotoSpread: View {
                 }
             }
             .frame(width: w, height: h)
+            .coordinateSpace(name: book.id)
+            .onChange(of: drag?.wrappedValue != nil) { _, lifted in
+                if lifted && !preview { DiaryAnalytics.shared.action(.photoLift) }
+            }
+            .sensoryFeedback(.selection, trigger: drag?.wrappedValue?.id) { _, id in id != nil }
+            .sensoryFeedback(.selection, trigger: drag?.wrappedValue?.target) { _, id in id != nil }
         }
         .buttonStyle(.plain).foregroundStyle(Theme.ink)
     }
@@ -265,7 +499,7 @@ extension DiaryNote {
 struct ScrapbookNotes: View {
     let notes: [DiaryNote]
     var lang: Language = .system
-    var shared = false
+    var book: DiaryBook?
     var page = 0
     var action: ((DiaryAction) -> Void)?
 
@@ -273,8 +507,9 @@ struct ScrapbookNotes: View {
         GeometryReader { proxy in
             ZStack {
                 ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
-                    MovableNote(note: note, index: index, lang: lang, page: page, size: proxy.size,
-                                editable: !shared || note.person == 0, action: action)
+                    MovableNote(note: note, author: book?.participantName(note.person, lang: lang),
+                                index: index, lang: lang, page: page, size: proxy.size,
+                                editable: book?.sharing == nil || note.person == 0, action: action)
                 }
             }
         }
@@ -305,6 +540,7 @@ private struct NotePlacement: Layout {
 
 private struct MovableNote: View {
     let note: DiaryNote
+    let author: String?
     let index: Int
     let lang: Language
     let page: Int
@@ -331,7 +567,7 @@ private struct MovableNote: View {
 
     private var paper: some View {
         HStack(alignment: .center, spacing: 6) {
-            if action != nil { AvatarView(person: note.person, size: 21) }
+            if let author { AvatarView(person: note.person, size: 21, name: author) }
             Text(verbatim: note.body)
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
@@ -354,19 +590,19 @@ private struct MovableNote: View {
                 let button = Button { action(editable ? .editNote(note.id) : .note) } label: { paper }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("diary.note." + note.id.uuidString)
-                    .accessibilityLabel(lang.name(note.person) + " " + note.body)
+                    .accessibilityLabel([author, note.body].compactMap { $0 }.joined(separator: " "))
                 if editable {
                     button
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { measured = $0 }
                         .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
                             .updating($drag) { value, state, _ in state = value.translation }
                             .onEnded { value in save(value.translation) })
-                        .accessibilityHint(lang("눌러서 수정하거나 끌어서 옮겨요", "タップで編集、ドラッグで移動"))
+                        .accessibilityHint(lang("눌러서 수정하거나 끌어서 옮겨요", "タップで編集、ドラッグで移動", "Tap to edit or drag to move"))
                         .accessibilityValue("\(Int(point.x * 100))%, \(Int(point.y * 100))%")
-                        .accessibilityAction(named: lang("왼쪽으로", "左へ")) { save(CGSize(width: -24, height: 0)) }
-                        .accessibilityAction(named: lang("오른쪽으로", "右へ")) { save(CGSize(width: 24, height: 0)) }
-                        .accessibilityAction(named: lang("위로", "上へ")) { save(CGSize(width: 0, height: -24)) }
-                        .accessibilityAction(named: lang("아래로", "下へ")) { save(CGSize(width: 0, height: 24)) }
+                        .accessibilityAction(named: lang("왼쪽으로", "左へ", "Move left")) { save(CGSize(width: -24, height: 0)) }
+                        .accessibilityAction(named: lang("오른쪽으로", "右へ", "Move right")) { save(CGSize(width: 24, height: 0)) }
+                        .accessibilityAction(named: lang("위로", "上へ", "Move up")) { save(CGSize(width: 0, height: -24)) }
+                        .accessibilityAction(named: lang("아래로", "下へ", "Move down")) { save(CGSize(width: 0, height: 24)) }
                 } else {
                     button
                 }

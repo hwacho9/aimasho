@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "C1A98AB1127A83CB3CB459F9"
-               BuildableName = "AimashoMac.app"
+               BuildableName = "DiaryRoll.app"
                BlueprintName = "AimashoMac"
                ReferencedContainer = "container:Aimasho.xcodeproj">
             </BuildableReference>
@@ -33,7 +33,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "C1A98AB1127A83CB3CB459F9"
-            BuildableName = "AimashoMac.app"
+            BuildableName = "DiaryRoll.app"
             BlueprintName = "AimashoMac"
             ReferencedContainer = "container:Aimasho.xcodeproj">
          </BuildableReference>
@@ -58,7 +58,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "C1A98AB1127A83CB3CB459F9"
-            BuildableName = "AimashoMac.app"
+            BuildableName = "DiaryRoll.app"
             BlueprintName = "AimashoMac"
             ReferencedContainer = "container:Aimasho.xcodeproj">
          </BuildableReference>
@@ -77,7 +77,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "C1A98AB1127A83CB3CB459F9"
-            BuildableName = "AimashoMac.app"
+            BuildableName = "DiaryRoll.app"
             BlueprintName = "AimashoMac"
             ReferencedContainer = "container:Aimasho.xcodeproj">
          </BuildableReference>

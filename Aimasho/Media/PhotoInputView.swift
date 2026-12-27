@@ -1,3 +1,5 @@
+import CoreLocation
+import MapKit
 import PhotosUI
 import SwiftUI
 
@@ -10,6 +12,19 @@ private struct Choice: Identifiable, Sendable {
     let id = UUID()
     let origin: Origin
     var minute: Int
+    var crop = PhotoCrop()
+    var cropped: PreparedPhoto?
+    // nil is untouched. An explicitly cleared name stays empty on a later batch lookup.
+    var place: String?
+    var placeName: String {
+        get { place ?? "" }
+        set { place = newValue }
+    }
+
+    var pendingHint: PhotoPlaceHint? {
+        guard place == nil, case .imported(let original) = origin else { return nil }
+        return original.placeHint
+    }
 
     var needsTime: Bool {
         if case .imported(let photo) = origin { return photo.minute == nil }
@@ -17,14 +32,30 @@ private struct Choice: Identifiable, Sendable {
     }
 
     var image: Image? {
+        if let cropped { return Image(decorative: cropped.thumbnail, scale: 1) }
         switch origin {
         case .sample(let name): return PhotoFiles.image(name)
         case .imported(let photo): return Image(decorative: photo.thumbnail, scale: 1)
         }
     }
+
+    func original() throws -> PreparedPhoto {
+        switch origin {
+        case .imported(let photo): return photo
+        case .sample(let name):
+            guard let url = Resources.url(name, "jpg") else { throw CocoaError(.fileNoSuchFile) }
+            return try PhotoFiles.prepare(Data(contentsOf: url))
+        }
+    }
 }
 
 struct PhotoInputView: View {
+    private struct CropSelection: Identifiable {
+        let id: UUID
+        let source: PreparedPhoto
+        let crop: PhotoCrop
+    }
+
     let lang: Language
     let people: [Int]
     let defaultMinute: Int
@@ -33,12 +64,17 @@ struct PhotoInputView: View {
     let onAdd: ([PhotoDraft]) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var person: Int?
     @State private var selected: [Choice] = []
+    @State private var editing: CropSelection?
     @State private var items: [PhotosPickerItem] = []
     @State private var processed = 0
     @State private var problem: String?
     @State private var saving = false
+    @State private var lookupID: UUID?
+    @State private var cancelRequest: (() -> Void)?
+    @State private var unresolved = false
 
     private static let samples: [(name: String, minute: Int)] = [
         ("crossing", 618), ("window", 622), ("soda", 760), ("pudding", 762),
@@ -55,12 +91,14 @@ struct PhotoInputView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Label(destination, systemImage: "book.closed")
                         .font(.headline).lineLimit(2)
-                    Text(lang("선택한 사진은 이 일기에 촬영 시각 순으로 붙어요. 시간을 눌러 바꿀 수 있어요.",
-                              "選んだ写真はこの日記に撮影時刻順で並びます。時刻はタップして変更できます。"))
+                    Text(lang("사진은 촬영 시간대별로 모여요. 시간을 눌러 수정할 수 있어요.",
+                              "写真は撮影した時間帯ごとにまとまります。時刻はタップして変更できます。",
+                              "Photos are grouped by the hour they were taken. Tap a time to change it."))
                         .font(.subheadline).foregroundStyle(Theme.muted)
                     if let remainingSharedSlots {
                         Label(lang("참여자 모두에게 보여요 · \(remainingSharedSlots)장 더 추가 가능",
-                                   "参加者全員に表示されます · あと\(remainingSharedSlots)枚"),
+                                   "参加者全員に表示されます · あと\(remainingSharedSlots)枚",
+                                   "Visible to all members · Room for \(lang.count(remainingSharedSlots, "photo"))"),
                               systemImage: "person.2.fill")
                             .font(.subheadline.bold()).foregroundStyle(Theme.teal)
                     }
@@ -72,7 +110,9 @@ struct PhotoInputView: View {
                             .foregroundStyle(Theme.coral)
                     }
                     if !selected.isEmpty { selection }
-                    if remainingSharedSlots == nil { samples }
+                    #if DEBUG
+                    if remainingSharedSlots == nil && ProcessInfo.processInfo.arguments.contains("-uiTestDiary") { samples }
+                    #endif
                 }
                 .padding(20)
                 .frame(maxWidth: 560, alignment: .leading)
@@ -80,14 +120,17 @@ struct PhotoInputView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { submit }
             .background(Theme.paper)
-            .navigationTitle(lang("사진 추가", "写真を追加"))
+            .navigationTitle(lang("사진 추가", "写真を追加", "Add photos"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(lang("취소", "キャンセル")) { dismiss() }
-                        .disabled(saving)
+                    Button(lang("취소", "キャンセル", "Cancel")) {
+                        DiaryAnalytics.shared.action(.photoImportCancel)
+                        dismiss()
+                    }
+                    .disabled(saving)
                 }
             }
         }
@@ -98,8 +141,34 @@ struct PhotoInputView: View {
         .tint(Theme.teal)
         .environment(\.locale, lang.locale)
         .interactiveDismissDisabled(saving)
+        .diaryScreen(.photoImport)
+        .sheet(item: $editing) { edit in
+            PhotoCropEditor(lang: lang, mode: .diary, data: edit.source.jpeg, crop: edit.crop,
+                            cancel: { editing = nil }) { crop in
+                // Always reframe the original. No file is written until the whole batch is confirmed.
+                let output = try await Task.detached(priority: .userInitiated) {
+                    try PhotoFiles.cropped(edit.source, using: crop)
+                }.value
+                try Task.checkCancellation()
+                if let index = selected.firstIndex(where: { $0.id == edit.id }) {
+                    selected[index].crop = crop
+                    selected[index].cropped = crop == PhotoCrop() ? nil : output
+                }
+                editing = nil
+            }
+        }
+        .onChange(of: items) { _, batch in
+            if !batch.isEmpty { DiaryAnalytics.shared.action(.photoPickerSelected) }
+        }
         .task(id: items) {
             if !items.isEmpty { await load(items) }
+        }
+        .task(id: lookupID) {
+            if let lookupID { await suggestPlaces(lookupID) }
+        }
+        .onDisappear { cancelLookup() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { cancelLookup() }
         }
         .task(id: saving) {
             guard saving, let author else { return }
@@ -111,7 +180,9 @@ struct PhotoInputView: View {
                 }
                 onAdd(drafts)
             } catch {
-                problem = lang("기기 저장 공간을 확인한 뒤 다시 시도해 주세요.", "空き容量を確認して、もう一度お試しください。")
+                if !Task.isCancelled { DiaryAnalytics.shared.action(.photoImportSaveFailed) }
+                problem = lang("기기 저장 공간을 확인한 뒤 다시 시도해 주세요.", "空き容量を確認して、もう一度お試しください。",
+                               "Check your device storage and try again.")
             }
             saving = false
         }
@@ -119,13 +190,14 @@ struct PhotoInputView: View {
 
     private var authors: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(lang("누가 찍었나요?", "誰が撮った写真？"))
+            Text(lang("누가 찍었나요?", "誰が撮った写真？", "Who took the photos?"))
                 .font(.headline)
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(people, id: \.self) { id in
                         let active = id == author
                         Button {
+                            if !active { DiaryAnalytics.shared.action(.photoImportAuthorChanged) }
                             person = id
                         } label: {
                             HStack(spacing: 5) {
@@ -158,9 +230,9 @@ struct PhotoInputView: View {
             HStack {
                 if reading {
                     ProgressView().controlSize(.small)
-                    Text(lang("불러오는 중", "読み込み中") + "  \(processed) / \(items.count)")
+                    Text(lang("불러오는 중", "読み込み中", "Loading") + "  \(processed) / \(items.count)")
                 } else {
-                    Label(lang("내 사진 보관함에서 선택", "写真ライブラリから選ぶ"), systemImage: "photo.on.rectangle.angled")
+                    Label(lang("내 사진 보관함에서 선택", "写真ライブラリから選ぶ", "Choose from photo library"), systemImage: "photo.on.rectangle.angled")
                 }
             }
             .font(.headline)
@@ -171,12 +243,13 @@ struct PhotoInputView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("photo.picker")
-        .disabled(reading)
+        .simultaneousGesture(TapGesture().onEnded { DiaryAnalytics.shared.action(.photoPickerOpen) })
+        .disabled(reading || lookupID != nil)
     }
 
     private var samples: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(lang("예시 사진", "サンプル写真")).font(.headline)
+            Text(lang("예시 사진", "サンプル写真", "Sample photos")).font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
                 ForEach(Self.samples, id: \.name) { sample in
                     let index = selected.firstIndex {
@@ -215,32 +288,57 @@ struct PhotoInputView: View {
                             }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(lang("예시 사진 ", "サンプル写真 ") + time)
+                    .accessibilityLabel(lang("예시 사진 ", "サンプル写真 ", "Sample photo at ") + time)
                     .accessibilityAddTraits(index != nil ? .isSelected : [])
                     .accessibilityIdentifier("photo.sample.\(sample.name)")
                 }
             }
-            .disabled(reading)
+            .disabled(reading || lookupID != nil)
         }
     }
 
     private var selection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(lang("선택한 사진", "選択した写真")).font(.headline)
+            Text(lang("선택한 사진", "選択した写真", "Selected photos")).font(.headline)
+            if lookupID != nil || selected.contains(where: { $0.pendingHint != nil }) {
+                placeSuggestions
+            }
+            if remainingSharedSlots != nil && selected.contains(where: { !$0.placeName.isEmpty }) {
+                Text(lang("저장한 장소 이름은 참여자 모두에게 보여요.",
+                          "保存した場所の名前はメンバー全員に表示されます。",
+                          "Everyone in this diary can see the place names you save."))
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
             ForEach($selected) { $photo in
                 HStack(spacing: 6) {
-                    tile(photo.image).frame(width: 48, height: 48)
-                    Text(photo.needsTime ? lang("시각 확인", "時刻の確認") : lang("촬영 시각", "撮影時刻"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(photo.needsTime ? Theme.teal : Theme.muted)
+                    Button {
+                        do {
+                            editing = CropSelection(id: photo.id, source: try photo.original(), crop: photo.crop)
+                        } catch {
+                            DiaryAnalytics.shared.action(.photoCropLoadFailed)
+                            problem = lang("사진을 불러오지 못했어요.", "写真を読み込めませんでした。", "Couldn’t load the photo.")
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            photo.image?.resizable().scaledToFit().frame(width: 48, height: 48)
+                            Label(lang("자르기", "トリミング", "Crop"), systemImage: "crop")
+                                .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75)
+                        }
+                        .foregroundStyle(Theme.teal)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("photo.crop")
+                    .accessibilityValue(photo.cropped == nil ? lang("원본", "オリジナル", "Original") : lang("편집됨", "編集済み", "Edited"))
                     Spacer(minLength: 0)
                     DatePicker(
-                        lang("촬영 시각", "撮影時刻"),
+                        lang("촬영 시각", "撮影時刻", "Time taken"),
                         selection: timeBinding($photo.minute), displayedComponents: .hourAndMinute
                     )
                     .labelsHidden()
+                    .tint(photo.needsTime ? Theme.coral : Theme.teal)
                     .environment(\.timeZone, .gmt)
                     Button {
+                        DiaryAnalytics.shared.action(.photoImportDeselect)
                         let id = photo.id
                         selected.removeAll { $0.id == id }
                     } label: {
@@ -250,13 +348,19 @@ struct PhotoInputView: View {
                             .frame(width: 42, height: 44)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(lang("선택 해제", "選択を解除"))
+                    .accessibilityLabel(lang("선택 해제", "選択を解除", "Deselect"))
                 }
+                DiaryPlaceField(lang: lang, place: $photo.placeName, shared: remainingSharedSlots != nil)
+                    .font(.subheadline).padding(.leading, 4)
+                    .accessibilityIdentifier("photo.place")
+                Divider()
             }
+            .disabled(lookupID != nil)
             if selected.contains(where: \.needsTime) {
                 Text(lang(
                     "촬영 시각이 없어서 현재 페이지 시각을 넣었어요. 시간을 눌러 조정하세요.",
-                    "撮影時刻が不明のため、今のページの時刻を入れました。タップして調整できます。"
+                    "撮影時刻が不明のため、今のページの時刻を入れました。タップして調整できます。",
+                    "For photos without a timestamp, we used the time on this page. Tap the time to adjust it."
                 ))
                 .font(.caption)
                 .foregroundStyle(Theme.muted)
@@ -264,13 +368,55 @@ struct PhotoInputView: View {
         }
     }
 
+    private var placeSuggestions: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if lookupID != nil {
+                    DiaryAnalytics.shared.action(.photoPlaceStop)
+                    cancelLookup()
+                } else {
+                    DiaryAnalytics.shared.action(.photoPlaceLookup)
+                    unresolved = false
+                    lookupID = UUID()
+                }
+            } label: {
+                HStack {
+                    if lookupID == nil {
+                        Label(lang("사진 위치로 장소 채우기", "写真の位置から場所を入力", "Fill places from photos"),
+                              systemImage: "mappin.and.ellipse")
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(lang("장소 찾기 중단", "場所の検索を中止", "Stop finding places"))
+                    }
+                }
+                .font(.subheadline.bold()).foregroundStyle(Theme.teal)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(reading)
+            .accessibilityIdentifier(lookupID == nil ? "photo.place.lookup" : "photo.place.stop")
+            Text(lang("사진의 대략적인 위치를 Apple 지도에 보내 도시를 찾아요. 추가하기 전에 이름을 수정하거나 지울 수 있어요.",
+                      "写真のおおよその位置をAppleマップに送って市区町村を調べます。追加前に名前を変更・削除できます。",
+                      "Send approximate photo locations to Apple Maps to find cities. You can edit or remove names before adding photos."))
+                .font(.footnote).foregroundStyle(Theme.muted)
+            if unresolved {
+                Text(lang("찾지 못한 장소는 직접 입력할 수 있어요.",
+                          "見つからなかった場所は手入力できます。",
+                          "You can enter missing places by hand."))
+                    .font(.footnote.bold()).foregroundStyle(Theme.teal)
+            }
+        }
+    }
+
     private var submit: some View {
-        let ready = author != nil && !selected.isEmpty && !reading && !saving && selected.count <= (remainingSharedSlots ?? Int.max)
+        let ready = author != nil && !selected.isEmpty && !reading && !saving && lookupID == nil
+            && selected.count <= (remainingSharedSlots ?? Int.max)
         return Button {
+            DiaryAnalytics.shared.action(.photoImportSubmit)
             saving = true
         } label: {
-            Text(selected.isEmpty ? lang("사진을 골라주세요", "写真を選んでください")
-                : lang("\(selected.count)장 추가하기", "\(selected.count)枚を追加"))
+            Text(selected.isEmpty ? lang("사진을 골라주세요", "写真を選んでください", "Choose photos")
+                : lang("\(selected.count)장 추가하기", "\(selected.count)枚を追加",
+                       "Add \(lang.count(selected.count, "photo"))"))
                 .font(.headline)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 50)
@@ -294,12 +440,18 @@ struct PhotoInputView: View {
     private func timeBinding(_ minute: Binding<Int>) -> Binding<Date> {
         Binding(
             get: { Date(timeIntervalSinceReferenceDate: TimeInterval(minute.wrappedValue * 60)) },
-            set: { minute.wrappedValue = (Int($0.timeIntervalSinceReferenceDate / 60) % 1440 + 1440) % 1440 }
+            set: {
+                let value = (Int($0.timeIntervalSinceReferenceDate / 60) % 1440 + 1440) % 1440
+                guard minute.wrappedValue != value else { return }
+                DiaryAnalytics.shared.action(.photoImportTimeChanged)
+                minute.wrappedValue = value
+            }
         )
     }
 
     private func load(_ batch: [PhotosPickerItem]) async {
         problem = nil
+        unresolved = false
         processed = 0
         for item in batch {
             do {
@@ -309,17 +461,66 @@ struct PhotoInputView: View {
                 }
                 try Task.checkCancellation()
                 let photo = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFiles.prepare(data)
+                    try PhotoFiles.prepare(data, includePlaceHint: true)
                 }.value
                 try Task.checkCancellation()
                 selected.append(Choice(origin: .imported(photo), minute: photo.minute ?? defaultMinute))
             } catch {
                 if Task.isCancelled { return }
-                problem = lang("일부 사진을 읽지 못했어요. 다른 사진을 골라주세요.", "一部の写真を読み込めません。別の写真を選んでください。")
+                if problem == nil { DiaryAnalytics.shared.action(.photoImportReadFailed) }
+                problem = lang("일부 사진을 읽지 못했어요. 다른 사진을 골라주세요.", "一部の写真を読み込めません。別の写真を選んでください。",
+                               "Some photos couldn’t be loaded. Try different photos.")
             }
             processed += 1
         }
         items = []
+    }
+
+    private func cancelLookup() {
+        lookupID = nil
+        cancelRequest?()
+        cancelRequest = nil
+    }
+
+    // Only the explicit lookup button starts a request. Reuse one result per rounded cell.
+    @MainActor private func suggestPlaces(_ id: UUID) async {
+        var visited = Set<PhotoPlaceHint>()
+        for hint in selected.compactMap(\.pendingHint) where visited.insert(hint).inserted {
+            guard !Task.isCancelled, lookupID == id else { return }
+            do {
+                let result = try await city(for: hint)
+                guard !Task.isCancelled, lookupID == id else { return }
+                guard let name = DiaryPlace.normalized(result), DiaryPlace.isValid(name) else { continue }
+                for index in selected.indices where selected[index].pendingHint == hint {
+                    selected[index].place = name
+                }
+            } catch {
+                // Don't keep submitting a batch if Maps is offline or throttled.
+                if (error as? MKError)?.code != .placemarkNotFound && (error as? CLError)?.code != .geocodeFoundNoResult {
+                    break
+                }
+            }
+        }
+        guard !Task.isCancelled, lookupID == id else { return }
+        unresolved = selected.contains { $0.pendingHint != nil }
+        cancelRequest = nil
+        lookupID = nil
+    }
+
+    @MainActor private func city(for hint: PhotoPlaceHint) async throws -> String? {
+        let location = CLLocation(latitude: hint.latitude, longitude: hint.longitude)
+        if #available(iOS 26, macOS 26, *) {
+            guard let request = MKReverseGeocodingRequest(location: location) else { return nil }
+            request.preferredLocale = lang.locale
+            cancelRequest = { request.cancel() }
+            let items = try await request.mapItems
+            return items.first?.addressRepresentations?.cityName
+        } else {
+            let geocoder = CLGeocoder()
+            cancelRequest = { geocoder.cancelGeocode() }
+            let places = try await geocoder.reverseGeocodeLocation(location, preferredLocale: lang.locale)
+            return places.first?.locality ?? places.first?.subAdministrativeArea
+        }
     }
 
     private nonisolated static func store(_ choices: [Choice], person: Int) async throws -> [PhotoDraft] {
@@ -328,11 +529,16 @@ struct PhotoInputView: View {
             for choice in choices {
                 try Task.checkCancellation()
                 let source: String
-                switch choice.origin {
-                case .sample(let name): source = name
-                case .imported(let photo): source = try PhotoFiles.write(photo)
+                if let cropped = choice.cropped {
+                    source = try PhotoFiles.write(cropped)
+                } else {
+                    switch choice.origin {
+                    case .sample(let name): source = name
+                    case .imported(let photo): source = try PhotoFiles.write(photo)
+                    }
                 }
-                saved.append(PhotoDraft(source: source, minute: choice.minute, person: person))
+                saved.append(PhotoDraft(source: source, minute: choice.minute, person: person,
+                                        place: DiaryPlace.normalized(choice.place)))
             }
             return saved
         } catch {

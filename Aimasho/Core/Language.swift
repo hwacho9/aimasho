@@ -3,11 +3,13 @@ import Foundation
 extension UserDefaults {
     static let diaryPreferences: UserDefaults = {
         #if DEBUG
+        let runID = ProcessInfo.processInfo.environment["AIMASHO_WELCOME_TEST_ID"]
+            .flatMap(UUID.init(uuidString:)) ?? UUID()
         if ProcessInfo.processInfo.arguments.contains("-uiTestDiary") ||
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ||
             ProcessInfo.processInfo.arguments.first?.contains("xctest") == true ||
             NSClassFromString("XCTestCase") != nil,
-           let suite = UserDefaults(suiteName: "app.aimasho.tests.\(UUID().uuidString)") {
+           let suite = UserDefaults(suiteName: "app.aimasho.tests.\(runID.uuidString)") {
             return suite
         }
         #endif
@@ -16,23 +18,56 @@ extension UserDefaults {
 }
 
 enum Language: String, CaseIterable, Codable {
-    case ko, ja
+    case ko, ja, en
 
     static var system: Language {
-        Locale.preferredLanguages.first?.hasPrefix("ja") == true ? .ja : .ko
+        preferred(in: Locale.preferredLanguages)
     }
 
-    var locale: Locale { Locale(identifier: self == .ja ? "ja_JP" : "ko_KR") }
+    static func preferred(in identifiers: [String]) -> Language {
+        for identifier in identifiers {
+            let code = Locale.Language(identifier: identifier).languageCode?.identifier
+            if let code, let language = Language(rawValue: code) { return language }
+        }
+        return .ko
+    }
 
-    func callAsFunction(_ korean: String, _ japanese: String) -> String {
-        self == .ko ? korean : japanese
+    var displayName: String {
+        switch self {
+        case .ko: return "한국어"
+        case .ja: return "日本語"
+        case .en: return "English"
+        }
+    }
+
+    var locale: Locale {
+        switch self {
+        case .ko: return Locale(identifier: "ko_KR")
+        case .ja: return Locale(identifier: "ja_JP")
+        case .en: return Locale(identifier: "en_US")
+        }
+    }
+
+    func callAsFunction(_ korean: String, _ japanese: String, _ english: String) -> String {
+        switch self {
+        case .ko: return korean
+        case .ja: return japanese
+        case .en: return english
+        }
+    }
+
+    var diarySettingsTitle: String { self("다이어리 설정", "日記の設定", "Diary settings") }
+
+    /// English count phrases, including irregular plurals such as "diaries".
+    func count(_ n: Int, _ singular: String, _ plural: String? = nil) -> String {
+        let noun = n == 1 ? singular : (plural ?? singular + "s")
+        return "\(n) \(noun)"
     }
 
     func name(_ person: Int) -> String {
         guard person >= 0 else { return "–" }
-        if person > 0, let nickname = CompanionDirectory.nickname(person) { return nickname }
-        guard person <= 3 else { return self("친구 \(person)", "友だち \(person)") }
-        return self == .ko ? ["나", "유이", "린", "하나"][person] : ["自分", "ゆい", "りん", "はな"][person]
+        if person == 0 { return self("나", "自分", "Me") }
+        return CompanionDirectory.nickname(person) ?? self("작성자", "投稿者", "Author")
     }
 }
 
@@ -42,13 +77,9 @@ enum CompanionDirectory {
     private static let revisionKey = "diary.contactsRevision"
     static let nameLimit = 12
 
-    static var ids: [Int] {
-        let extra = preferences.array(forKey: extraIDsKey) as? [Int] ?? []
-        return [1, 2, 3] + Set(extra.filter { $0 > 3 }).sorted()
-    }
-
     static func nickname(_ id: Int) -> String? {
-        guard let value = preferences.string(forKey: "diary.person.\(id)"),
+        // The old diary.person.* keys include user-entered aliases and sample slots.
+        guard let value = preferences.string(forKey: "diary.joinedPerson.\(id)"),
               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return value
     }
@@ -57,38 +88,24 @@ enum CompanionDirectory {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func matching(_ name: String, lang: Language) -> Int? {
-        let clean = normalized(name)
-        guard !clean.isEmpty else { return nil }
-        let alternate: Language = lang == .ko ? .ja : .ko
-        return ([0] + ids).first { id in
-            normalized(lang.name(id)).localizedCaseInsensitiveCompare(clean) == .orderedSame ||
-            normalized(alternate.name(id)).localizedCaseInsensitiveCompare(clean) == .orderedSame
+    // Old private diaries store integer photo credits. Keep those IDs reserved, even
+    // if the owner has signed out. They never establish a shared membership.
+    static var reservedIDs: Set<Int> {
+        Set(preferences.array(forKey: extraIDsKey) as? [Int] ?? [])
+    }
+
+    static func remember(_ friends: [Int: String]) {
+        let previous = reservedIDs
+        var ids = previous
+        var changed = false
+        for (id, name) in friends where id > 3 {
+            ids.insert(id)
+            if nickname(id) != name {
+                preferences.set(name, forKey: "diary.joinedPerson.\(id)")
+                changed = true
+            }
         }
-    }
-
-    @discardableResult
-    static func add(_ name: String, lang: Language) -> Int? {
-        let clean = normalized(name)
-        guard !clean.isEmpty, clean.count <= nameLimit else { return nil }
-        if let existing = matching(clean, lang: lang) { return existing == 0 ? nil : existing }
-        var extra = Array(ids.dropFirst(3))
-        let id = (extra.last ?? 3) + 1
-        extra.append(id)
-        preferences.set(clean, forKey: "diary.person.\(id)")
-        preferences.set(extra, forKey: extraIDsKey)
-        preferences.set(preferences.integer(forKey: revisionKey) + 1, forKey: revisionKey)
-        return id
-    }
-
-    @discardableResult
-    static func rename(_ id: Int, to name: String, lang: Language) -> Bool {
-        let clean = normalized(name)
-        guard ids.contains(id), !clean.isEmpty, clean.count <= nameLimit else { return false }
-        if let existing = matching(clean, lang: lang), existing != id { return false }
-        if clean == lang.name(id) { return true }
-        preferences.set(clean, forKey: "diary.person.\(id)")
-        preferences.set(preferences.integer(forKey: revisionKey) + 1, forKey: revisionKey)
-        return true
+        if ids != previous { preferences.set(ids.sorted(), forKey: extraIDsKey) }
+        if changed { preferences.set(preferences.integer(forKey: revisionKey) + 1, forKey: revisionKey) }
     }
 }

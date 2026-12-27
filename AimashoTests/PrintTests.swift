@@ -7,6 +7,7 @@ final class PrintTests: XCTestCase {
     private func assertPNG(_ recipe: PrintRecipe, height: Int) async throws {
         let rendered = await recipe.render()
         let printout = try XCTUnwrap(rendered)
+        XCTAssertTrue(printout.filename.hasPrefix("DiaryRoll-"))
         let source = try XCTUnwrap(CGImageSourceCreateWithData(printout.data as CFData, nil))
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
         XCTAssertEqual(CGImageSourceGetType(source) as String?, "public.png")
@@ -194,7 +195,9 @@ final class PrintTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let disk = DiaryDisk(url: folder.appendingPathComponent("books.json"))
         let store = DiaryStore(disk: disk)
-        XCTAssertTrue(store.commit { $0.insert(DiaryBook.samples[0]) })
+        var personal = DiaryBook.samples[0]
+        personal.isSample = false
+        XCTAssertTrue(store.commit { $0.insert(personal) })
         let destination = try XCTUnwrap(store.receive([
             PhotoDraft(source: "beach", minute: 655, person: 0),
             PhotoDraft(source: "pudding", minute: 619, person: 1)

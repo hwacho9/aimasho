@@ -21,14 +21,21 @@ private actor TestCredentials: DiaryCredentials {
 
 private actor ScriptedDiaryHTTP: DiaryHTTP {
     private var responses: [(Int, String)]
+    private var beforeReply: (@Sendable () async throws -> Void)?
     private(set) var requests: [URLRequest] = []
 
     init(_ responses: [(Int, String)]) { self.responses = responses }
 
-    func send(_ request: URLRequest) throws -> (Data, Int) {
+    func onNextRequest(_ handler: @escaping @Sendable () async throws -> Void) { beforeReply = handler }
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
         requests.append(request)
         guard !responses.isEmpty else { throw URLError(.badServerResponse) }
         let (status, json) = responses.removeFirst()
+        if let handler = beforeReply {
+            beforeReply = nil
+            try await handler()
+        }
         return (Data(json.utf8), status)
     }
 }
@@ -61,6 +68,31 @@ final class DiaryServiceTests: XCTestCase {
         XCTAssertEqual(items.first { $0.name == "providerId" }?.value, "apple.com")
         XCTAssertEqual(items.first { $0.name == "nonce" }?.value, proof.nonce)
         XCTAssertEqual(items.first { $0.name == "id_token" }?.value, proof.identityToken)
+    }
+
+    func testNotificationTokenRegistrationAndExplicitOptOutAreBoundToTheSameUser() async throws {
+        let http = ScriptedDiaryHTTP([signup, (200, #"{"registered":true}"#), (200, #"{"registered":false}"#)])
+        let client = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        _ = try await client.userID()
+        let install = UUID()
+        let device = DiaryDevice(token: Data(repeating: 172, count: 32), language: .ko)
+        try await client.setNotifications(device, installation: install, uid: "u1")
+        try await client.setNotifications(nil, installation: install, uid: "u1")
+        do {
+            try await client.setNotifications(device, installation: install, uid: "someone-else")
+            XCTFail("Unexpected user change")
+        } catch DiaryServiceError.authentication {}
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 3)
+        for (index, request) in requests.dropFirst().enumerated() {
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(Set(body.keys), ["installation", "device", "action"])
+            XCTAssertEqual(body["installation"] as? String, install.uuidString)
+            XCTAssertEqual(body["action"] as? String, "notifications")
+            if index == 0 {
+                XCTAssertEqual((body["device"] as? [String: String])?["locale"], "ko")
+            } else { XCTAssertTrue(body["device"] is NSNull) }
+        }
     }
 
     func testAppleLinkPreservesGuestUIDAndUsesLinkedSession() async throws {
@@ -188,11 +220,323 @@ final class DiaryServiceTests: XCTestCase {
         XCTAssertNotEqual(guest, uid)
     }
 
+    func testAppleProfileSavesChosenNameAndRestoresAfterRestart() async throws {
+        let credentials = TestCredentials()
+        let http = ScriptedDiaryHTTP([
+            appleReply(),
+            (200, #"{"users":[{"localId":"u1","providerUserInfo":[{"displayName":"Provider Name"}]}]}"#),
+            (200, #"{"localId":"u1","displayName":"ゆい"}"#),
+            refresh,
+            (200, #"{"users":[{"localId":"u1","displayName":"ゆい"}]}"#)
+        ])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let uid = try await service.authenticateApple(proof, mode: .signIn)
+        let unset = try await service.profileName(uid: uid)
+        XCTAssertNil(unset)
+        try await service.updateProfileName("ゆい", uid: uid)
+        let restored = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let saved = try await restored.profileName(uid: uid)
+        XCTAssertEqual(saved, "ゆい")
+
+        let requests = await http.requests
+        let profiles = requests.filter { $0.url?.path == "/v1/accounts:lookup" || $0.url?.path == "/v1/accounts:update" }
+        XCTAssertEqual(profiles.map { $0.url?.lastPathComponent }, ["accounts:lookup", "accounts:update", "accounts:lookup"])
+        let bodies = try profiles.map { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.host, "identitytoolkit.googleapis.com")
+            XCTAssertEqual(request.url?.query, "key=test-only-api-key")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Ios-Bundle-Identifier"), Bundle.main.bundleIdentifier)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+        XCTAssertEqual(bodies.compactMap { $0["idToken"] as? String }, ["apple-id", "apple-id", "second"])
+        XCTAssertEqual(bodies.compactMap { $0["displayName"] as? String }, ["ゆい"])
+        XCTAssertTrue(bodies.allSatisfy { $0["localId"] == nil && $0["providerId"] == nil })
+    }
+
+    func testAppleProfileRequiresMatchingActiveAccount() async throws {
+        let http = ScriptedDiaryHTTP([signup, appleReply()])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.userID()
+        do {
+            _ = try await service.profileName(uid: uid)
+            XCTFail("A guest cannot read an Apple profile")
+        } catch DiaryServiceError.authentication {}
+        _ = try await service.authenticateApple(proof, mode: .link(uid: uid))
+        do {
+            try await service.updateProfileName(" \n", uid: uid)
+            XCTFail("An empty name must never be sent")
+        } catch DiaryServiceError.invalidRequest {}
+        do {
+            try await service.updateProfileName("ゆい", uid: "other")
+            XCTFail("A stale screen cannot rename another account")
+        } catch DiaryServiceError.authentication {}
+        try await service.invalidateApple(user: proof.user)
+        do {
+            try await service.updateProfileName("ゆい", uid: uid)
+            XCTFail("An invalidated session cannot rename its account")
+        } catch DiaryServiceError.authentication {}
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 2)
+    }
+
+    func testAppleProfileRejectsMismatchedAndStaleReplies() async throws {
+        let http = ScriptedDiaryHTTP([
+            appleReply(),
+            (200, #"{"users":[{"localId":"other","displayName":"Other"}]}"#),
+            (200, #"{"localId":"u1","displayName":"Other"}"#),
+            (200, #"{"users":[{"localId":"u1","displayName":"Old"}]}"#),
+            appleReply()
+        ])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.authenticateApple(proof, mode: .signIn)
+        do {
+            _ = try await service.profileName(uid: uid)
+            XCTFail("A response must belong to the signed-in user")
+        } catch DiaryServiceError.invalidResponse {}
+        do {
+            try await service.updateProfileName("ゆい", uid: uid)
+            XCTFail("Only the confirmed name can be cached")
+        } catch DiaryServiceError.invalidResponse {}
+
+        let credential = proof
+        await http.onNextRequest {
+            try await service.signOutApple(uid: uid)
+            _ = try await service.authenticateApple(credential, mode: .signIn)
+        }
+        do {
+            _ = try await service.profileName(uid: uid)
+            XCTFail("Even a login with the same UID must invalidate the previous session's response")
+        } catch DiaryServiceError.authentication {}
+    }
+
+    func testAppleProfileRetriesExpiredTokenOnceWithSameUID() async throws {
+        let expired = (400, #"{"error":{"message":"INVALID_ID_TOKEN"}}"#)
+        let http = ScriptedDiaryHTTP([appleReply(), expired, refresh, expired])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.authenticateApple(proof, mode: .signIn)
+        do {
+            try await service.updateProfileName("하늘", uid: uid)
+            XCTFail("A second authentication failure must not start a new session")
+        } catch DiaryServiceError.authentication {}
+        let requests = await http.requests
+        let updates = try requests.filter { $0.url?.path == "/v1/accounts:update" }.map { request in
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+        XCTAssertEqual(updates.compactMap { $0["idToken"] as? String }, ["apple-id", "second"])
+        XCTAssertEqual(updates.compactMap { $0["displayName"] as? String }, ["하늘", "하늘"])
+    }
+
+    @MainActor
+    func testSlowAvatarWriteCannotReplaceANewerChoice() async throws {
+        let uid = UUID().uuidString
+        defer { DiaryProfile.clearAvatar(uid: uid) }
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let sun = (200, #"{"avatar":{"preset":"sticker-sun"}}"#)
+        let heart = (200, #"{"avatar":{"preset":"sticker-heart"}}"#)
+        let http = ScriptedDiaryHTTP([appleReply(uid: uid), sun, heart, heart])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        try await store.connectApple(proof, mode: .signIn)
+        let latest = DiaryAvatar(preset: "sticker-heart")
+        store.chooseAvatar(DiaryAvatar(preset: "sticker-sun"), uid: uid)
+        await http.onNextRequest { await store.chooseAvatar(latest, uid: uid) }
+        await store.refreshAvatars(focus: nil)
+        XCTAssertTrue(store.avatarPending)
+        XCTAssertEqual(store.avatars[0], latest)
+        await store.refreshAvatars(focus: nil)
+        XCTAssertFalse(store.avatarPending)
+        XCTAssertEqual(DiaryProfile.cachedAvatar(uid: uid).avatar, latest)
+    }
+
+    @MainActor
+    func testOfflineAvatarIsRetriedOnceWhenTwoViewsRefreshAfterRelaunch() async throws {
+        let uid = UUID().uuidString
+        defer { DiaryProfile.clearAvatar(uid: uid) }
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let selected = (200, #"{"avatar":{"preset":"sticker-sun"}}"#)
+        let http = ScriptedDiaryHTTP([appleReply(uid: uid), (503, "{}"), selected, selected, selected])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let original = DiaryStore(disk: disk, service: service)
+        try await original.connectApple(proof, mode: .signIn)
+        let icon = DiaryAvatar(preset: "sticker-sun")
+        original.chooseAvatar(icon, uid: uid)
+        await original.refreshAvatars(focus: nil)
+        XCTAssertTrue(original.avatarPending)
+
+        let restored = DiaryStore(disk: disk, service: service)
+        restored.appleAccount = original.appleAccount
+        XCTAssertEqual(restored.avatars[0], icon)
+        XCTAssertTrue(restored.avatarPending)
+        let first = Task { await restored.refreshAvatars(focus: nil) }
+        let second = Task { await restored.refreshAvatars(focus: nil) }
+        await first.value
+        await second.value
+        XCTAssertFalse(restored.avatarPending)
+        XCTAssertEqual(restored.avatars[0], icon)
+        let actions = try await http.requests.filter { $0.url == backend.endpoint }.map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any])["action"] as? String
+        }
+        XCTAssertEqual(actions.filter { $0 == "setAvatar" }.count, 2)
+    }
+
+    func testAvatarSelectionUsesOnlyTheCurrentAccountAndResetsWithExplicitNull() async throws {
+        let empty = (200, #"{"avatar":null}"#)
+        let selected = (200, #"{"avatar":{"preset":"sticker-sun"}}"#)
+        let members = (200, #"{"avatars":[{"uid":"u1","avatar":{"preset":"sticker-sun"}},{"uid":"u2","avatar":null}]}"#)
+        let http = ScriptedDiaryHTTP([signup, empty, (401, "{}"), refresh, selected, members, empty])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.userID()
+        let first = try await service.avatar(uid: uid)
+        XCTAssertNil(first)
+        let icon = DiaryAvatar(preset: "sticker-sun")
+        try await service.setAvatar(icon, uid: uid)
+        let bookID = UUID()
+        let icons = try await service.avatars(id: bookID, uid: uid)
+        XCTAssertEqual(icons, [uid: icon])
+        try await service.setAvatar(nil, uid: uid)
+
+        let requests = await http.requests.filter { $0.url == backend.endpoint }
+        let bodies = try requests.map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any])
+        }
+        XCTAssertEqual(bodies.compactMap { $0["action"] as? String }, ["avatar", "setAvatar", "setAvatar", "avatars", "setAvatar"])
+        XCTAssertTrue(bodies.allSatisfy { $0["uid"] == nil })
+        XCTAssertEqual(bodies.compactMap { $0["id"] as? String }, [bookID.uuidString])
+        XCTAssertEqual(bodies.compactMap { $0["avatar"] as? [String: String] },
+                       Array(repeating: ["preset": "sticker-sun"], count: 2))
+        XCTAssertTrue(bodies.last?["avatar"] is NSNull)
+        XCTAssertEqual(requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer second")
+    }
+
+    func testAvatarRejectsInvalidInputAndAccountChanges() async throws {
+        let http = ScriptedDiaryHTTP([appleReply(), (200, #"{"avatar":{"preset":"avatar-0"}}"#), appleReply()])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.authenticateApple(proof, mode: .signIn)
+        for invalid in [DiaryAvatar(preset: "https://example.org/photo.jpg"), DiaryAvatar(jpeg: Data([0, 1]))] {
+            do {
+                try await service.setAvatar(invalid, uid: uid)
+                XCTFail("Only known artwork or a validated thumbnail can be sent")
+            } catch DiaryServiceError.invalidRequest {}
+        }
+        do {
+            try await service.setAvatar(nil, uid: "other")
+            XCTFail("A stale screen cannot reset another account's avatar")
+        } catch DiaryServiceError.authentication {}
+        let credential = proof
+        await http.onNextRequest {
+            try await service.signOutApple(uid: uid)
+            _ = try await service.authenticateApple(credential, mode: .signIn)
+        }
+        do {
+            _ = try await service.avatar(uid: uid)
+            XCTFail("A previous session's reply cannot affect the new login")
+        } catch DiaryServiceError.authentication {}
+        let calls = await http.requests.filter { $0.url == backend.endpoint }
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    func testAvatarRejectsMalformedOrUnconfirmedServerValues() async throws {
+        let badAvatars = [
+            #"{}"#, #"{"avatar":{"preset":"unknown"}}"#, #"{"avatar":{"jpeg":"SGk="}}"#,
+            #"{"avatar":{"preset":"avatar-1","jpeg":null}}"#
+        ]
+        let badGroups = [
+            #"{"avatars":[{"uid":"other","avatar":null}]}"#,
+            #"{"avatars":[{"uid":"u1","avatar":null},{"uid":"u1","avatar":null}]}"#,
+            #"{"avatars":[{"uid":"u1"}]}"#
+        ]
+        let replies = (badAvatars + badGroups + [#"{"avatar":{"preset":"avatar-2"}}"#]).map { (200, $0) }
+        let http = ScriptedDiaryHTTP([signup] + replies)
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.userID()
+        for _ in badAvatars {
+            do {
+                _ = try await service.avatar(uid: uid)
+                XCTFail("Unexpected responses must not reset or replace the cached avatar")
+            } catch DiaryServiceError.invalidResponse {}
+        }
+        for _ in badGroups {
+            do {
+                _ = try await service.avatars(id: UUID(), uid: uid)
+                XCTFail("Expected a complete, distinct set of members including this account")
+            } catch DiaryServiceError.invalidResponse {}
+        }
+        do {
+            try await service.setAvatar(DiaryAvatar(preset: "avatar-1"), uid: uid)
+            XCTFail("The server must confirm the selected icon")
+        } catch DiaryServiceError.invalidResponse {}
+    }
+
+    #if DEBUG
+    func testOfflineProfileRestoresIconAndResetAcrossRelaunch() async throws {
+        let service = FirebaseDiaryService.forTestingProfile()
+        let uid = try await service.userID()
+        let icon = DiaryAvatar(preset: "sticker-camera")
+        try await service.setAvatar(icon, uid: uid)
+        let restored = FirebaseDiaryService.forTestingProfile()
+        let saved = try await restored.avatar(uid: uid)
+        XCTAssertEqual(saved, icon)
+        try await restored.setAvatar(nil, uid: uid)
+        let reset = try await service.avatar(uid: uid)
+        XCTAssertNil(reset)
+    }
+
+    func testOfflineProfileStartsEmptyAndKeepsNameDuringSession() async throws {
+        let service = FirebaseDiaryService.forTestingProfile()
+        let account = try await service.appleAccount()
+        let uid = try XCTUnwrap(account?.uid)
+        let original = try await service.profileName(uid: uid)
+        XCTAssertNil(original)
+        try await service.updateProfileName("봄", uid: uid)
+        let saved = try await service.profileName(uid: uid)
+        XCTAssertEqual(saved, "봄")
+        let books = try await service.directory(ids: [], uid: uid)
+        XCTAssertTrue(books.isEmpty)
+    }
+    #endif
+
     func testConfigurationRequiresValidKeyAndHasFixedOrigin() {
         for key in ["", "$(AIMASHO_FIREBASE_API_KEY)", "test-only-api-key&project=another"] {
             XCTAssertNil(DiaryBackend.production(apiKey: key))
         }
         XCTAssertEqual(backend.endpoint.absoluteString, "https://asia-northeast1-aimasho.cloudfunctions.net/sharedDiary")
+    }
+
+    func testFriendInvitesUseExistingDiaryAndVerifiedSourceWithoutNamesOrLocalIDs() async throws {
+        let http = ScriptedDiaryHTTP([signup, (200, #"{"recipients":["earlier","friend"]}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.userID()
+        let target = UUID()
+        let friend = DiaryRecipient(uid: "friend", sourceID: UUID())
+        do {
+            _ = try await service.inviteFriends(id: target, uid: "another", friends: [friend])
+            XCTFail("An outdated account must not invite anyone")
+        } catch DiaryServiceError.authentication {}
+        let recipients = try await service.inviteFriends(id: target, uid: uid, friends: [friend])
+        XCTAssertEqual(recipients, ["earlier", "friend"])
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 2)
+        let request = try XCTUnwrap(requests.last)
+        XCTAssertEqual(request.url, backend.endpoint)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["action", "id", "friends"])
+        XCTAssertEqual(json["action"] as? String, "inviteFriends")
+        XCTAssertEqual(json["id"] as? String, target.uuidString)
+        XCTAssertEqual(json["friends"] as? [[String: String]], [["uid": friend.uid, "sourceID": friend.sourceID.uuidString]])
+    }
+
+    func testPendingInvitationRepliesMustFitOneDiaryAndExcludeSelf() async throws {
+        let invalid = [[""], ["friend", "friend"], ["u1"], (1...8).map { "friend-\($0)" }]
+        let replies = try invalid.map { (200, String(decoding: try JSONEncoder().encode(["recipients": $0]), as: UTF8.self)) }
+        let http = ScriptedDiaryHTTP([signup] + replies)
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let uid = try await service.userID()
+        for _ in invalid {
+            do {
+                _ = try await service.pending(id: UUID(), uid: uid)
+                XCTFail("Never display an inconsistent recipient list")
+            } catch DiaryServiceError.invalidResponse {}
+        }
     }
 
     func testConcurrentRequestsShareOneSignUpAndReuseSavedIdentityAfterRestart() async throws {
@@ -284,15 +628,43 @@ final class DiaryServiceTests: XCTestCase {
                        ["create", "join", "read", "read", "add", "retime", "edit", "remove", "image"])
         guard bodies.count == 9 else { return }
         XCTAssertEqual(bodies[0]["date"] as? Int, book.date)
+        XCTAssertNil(bodies[0]["place"])
         XCTAssertEqual(Set(bodies[1].keys), ["action", "name", "token"])
         XCTAssertNil(bodies[2]["revision"])
         XCTAssertEqual(bodies[3]["revision"] as? Int, 2)
         XCTAssertEqual(bodies[4]["photoID"] as? String, photo.uuidString)
         XCTAssertEqual(bodies[4]["jpeg"] as? String, "AQID")
+        XCTAssertNil(bodies[4]["place"])
         XCTAssertEqual(bodies[5]["minute"] as? Int, 759)
+        XCTAssertNil(bodies[5]["place"])
         XCTAssertEqual((bodies[6]["scene"] as? [String: Any])?["hour"] as? Int, 12)
         XCTAssertEqual(bodies[7]["id"] as? String, id.uuidString)
         XCTAssertEqual(Set(bodies[8].keys), ["action", "id", "photoID"])
+    }
+
+    func testPhotoAndPagePlaceWireFormatDistinguishesClearingFromOmission() async throws {
+        let id = UUID(), photo = UUID()
+        var scene = SharedScene(hour: 10, title: "", notes: [], stickers: [], pagePlaces: [0: "駅", 1: "公園"])
+        let book = SharedSnapshot(id: id, title: "Trip", date: 1770000000, dayZone: "Asia/Tokyo", owner: "u1",
+                                  revision: 2, members: [SharedMember(uid: "u1", name: "Alex")],
+                                  photos: [SharedPhoto(id: photo, minute: 620, uid: "u1", place: "橋")], scenes: [scene])
+        let result = (200, String(decoding: try JSONEncoder().encode(book), as: UTF8.self))
+        let http = ScriptedDiaryHTTP([signup] + Array(repeating: result, count: 5))
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let received = try await service.add(id: id, photoID: photo, minute: 620, jpeg: Data([1]), place: "橋")
+        XCTAssertEqual(received, book)
+        _ = try await service.retime(id: id, photoID: photo, minute: 620, place: "港")
+        _ = try await service.retime(id: id, photoID: photo, minute: 620, place: "")
+        _ = try await service.edit(id: id, revision: 3, scene: scene)
+        scene.pagePlaces = [:]
+        _ = try await service.edit(id: id, revision: 4, scene: scene)
+        let requests = await http.requests.filter { $0.url == backend.endpoint }
+        let bodies = try requests.map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any])
+        }
+        XCTAssertEqual(bodies.compactMap { $0["place"] as? String }, ["橋", "港", ""])
+        let maps = bodies.compactMap { ($0["scene"] as? [String: Any])?["pagePlaces"] as? [String: String] }
+        XCTAssertEqual(maps, [["0": "駅", "1": "公園"], [:]])
     }
 
     func testActionFailuresDoNotRetryOrChangeUsers() async throws {
@@ -324,6 +696,202 @@ extension DiaryServiceTests {
         try DiaryBook.reconciled(state, userID: state.owner, people: [state.owner: 0], sources: [:], local: nil)
     }
 
+    @MainActor
+    func testSharedAlbumEditIsRevisionBoundAndPreservesOfflineChanges() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        var state = snapshot()
+        state.place = "Kyoto"
+        var original = try cached(state)
+        original.edit(10) { $0.title = "Offline" }
+        original.paperID = "dusk"
+        try disk.save(DiaryArchive(books: [original]))
+        var renamed = state
+        renamed.title = "Beach"
+        renamed.revision = 2
+        let response = (200, String(decoding: try JSONEncoder().encode(renamed), as: UTF8.self))
+        let http = ScriptedDiaryHTTP([refresh, response])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials("saved"), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        try await store.updateSharedAlbum(original, title: " Beach ", date: original.calendarDate())
+        let saved = try XCTUnwrap(disk.load()?.current)
+        XCTAssertEqual(saved.title, "Beach")
+        XCTAssertEqual(saved.place, "Kyoto")
+        XCTAssertEqual(saved.dayZone, "Asia/Tokyo")
+        XCTAssertEqual(saved.date, original.date)
+        XCTAssertEqual(saved.sharing?.base, renamed)
+        XCTAssertEqual(saved.scene(at: 10).title, "Offline")
+        XCTAssertTrue(saved.hasPendingEdits)
+        XCTAssertEqual(saved.paperID, "dusk")
+
+        do {
+            try await store.updateSharedAlbum(original, title: "Stale", date: original.calendarDate())
+            XCTFail("A stale editor must reopen the latest album")
+        } catch DiaryServiceError.conflict {}
+        let requests = await http.requests.filter { $0.url == backend.endpoint }
+        XCTAssertEqual(requests.count, 1)
+        let bytes = try XCTUnwrap(requests.first?.httpBody)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["action", "id", "title", "date", "dayZone", "revision"])
+        XCTAssertEqual(body["action"] as? String, "updateAlbum")
+        XCTAssertEqual(body["id"] as? String, state.id.uuidString)
+        XCTAssertEqual(body["title"] as? String, "Beach")
+        XCTAssertEqual(body["date"] as? Int, 1_770_000_000)
+        XCTAssertEqual(body["dayZone"] as? String, "Asia/Tokyo")
+        XCTAssertEqual(body["revision"] as? Int, 1)
+    }
+
+    @MainActor
+    func testPlaceOnlyEditAndRemovalRequireAnExplicitWrite() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let state = snapshot()
+        let original = try cached(state)
+        try disk.save(DiaryArchive(books: [original]))
+        var added = state
+        added.revision = 2
+        added.place = "Seoul"
+        var cleared = state
+        cleared.revision = 3
+        let replies = try [added, cleared].map { (200, String(decoding: try JSONEncoder().encode($0), as: UTF8.self)) }
+        let http = ScriptedDiaryHTTP([refresh] + replies)
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials("saved"), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        let day = original.calendarDate()
+
+        do {
+            try await store.updateSharedAlbum(original, title: state.title, date: day, place: "Two\nlines")
+            XCTFail("Invalid places must be rejected before uploading")
+        } catch DiaryServiceError.invalidRequest {}
+        try await store.updateSharedAlbum(original, title: state.title, date: day, place: " Seoul ")
+        let current = try XCTUnwrap(disk.load()?.current)
+        XCTAssertEqual(current.place, "Seoul")
+        XCTAssertEqual(current.sharing?.base, added)
+        do {
+            try await store.updateSharedAlbum(original, title: state.title, date: day, place: "")
+            XCTFail("An older copy must not clear a newer place")
+        } catch DiaryServiceError.conflict {}
+        try await store.updateSharedAlbum(current, title: state.title, date: day, place: "Seoul ")
+        try await store.updateSharedAlbum(current, title: state.title, date: day, place: "  ")
+        let saved = try XCTUnwrap(disk.load()?.current)
+        XCTAssertNil(saved.place)
+        XCTAssertEqual(saved.sharing?.base, cleared)
+        let requests = await http.requests.filter { $0.url == backend.endpoint }
+        let places = try requests.map { request -> String in
+            let data = try XCTUnwrap(request.httpBody)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return try XCTUnwrap(body["place"] as? String)
+        }
+        XCTAssertEqual(places, ["Seoul", ""])
+    }
+
+    @MainActor
+    func testOnlyMatchingDeleteAcknowledgementRemovesAlbumAndNeverWithPendingEdits() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let original = try cached(snapshot())
+        let other = try cached(snapshot())
+        try disk.save(DiaryArchive(books: [original, other]))
+        let http = ScriptedDiaryHTTP([refresh, (200, #"{"deleted":true,"id":"\#(other.id)"}"#),
+                                       (200, #"{"deleted":true,"id":"\#(original.id)"}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials("saved"), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        XCTAssertTrue(store.update { $0.edit(12) { $0.title = "Unsent" } })
+        do {
+            try await store.deleteSharedAlbum(original)
+            XCTFail("Unsent changes must not be discarded")
+        } catch DiaryServiceError.conflict {}
+        XCTAssertTrue(store.update { $0.edit(12) { $0.title = "" } })
+        do {
+            try await store.deleteSharedAlbum(original)
+            XCTFail("A reply for another album must not delete either album")
+        } catch DiaryServiceError.invalidResponse {}
+        XCTAssertEqual(store.archive.books, [original, other])
+        try await store.deleteSharedAlbum(original)
+        XCTAssertEqual(store.archive.books, [other])
+        XCTAssertEqual(try disk.load()?.current, other)
+        let requests = await http.requests.filter { $0.url == backend.endpoint }
+        XCTAssertEqual(requests.count, 2)
+        let data = try XCTUnwrap(requests.last?.httpBody)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["action", "id", "revision"])
+        XCTAssertEqual(body["action"] as? String, "deleteAlbum")
+        XCTAssertEqual(body["id"] as? String, original.id.uuidString)
+        XCTAssertEqual(body["revision"] as? Int, 1)
+    }
+
+    @MainActor
+    func testStaleAlbumDeleteRefreshesLatestVersionWithoutRepeatingDeletion() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        var state = snapshot()
+        let original = try cached(state)
+        try disk.save(DiaryArchive(books: [original]))
+        state.revision += 1
+        state.title = "Updated on another device"
+        let latest = (200, String(decoding: try JSONEncoder().encode(state), as: UTF8.self))
+        let http = ScriptedDiaryHTTP([refresh, (409, "{}"), latest])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials("saved"), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        do {
+            try await store.deleteSharedAlbum(original)
+            XCTFail("Deletion needs a new confirmation")
+        } catch DiaryServiceError.conflict {}
+        XCTAssertEqual(store.archive.current?.sharing?.base, state)
+        let actions = try await http.requests.filter { $0.url == backend.endpoint }.map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any])["action"] as? String
+        }
+        XCTAssertEqual(actions, ["deleteAlbum", "read"])
+    }
+
+    @MainActor
+    func testDeletingLastSharedAlbumKeepsTheGuestsOwnProfileIcon() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let original = try cached(snapshot())
+        try disk.save(DiaryArchive(books: [original]))
+        let uid = try XCTUnwrap(original.sharing?.userID)
+        let guest = DiaryProfile.cachedAvatar(uid: nil)
+        let prior = DiaryProfile.cachedAvatar(uid: uid)
+        defer {
+            DiaryProfile.cacheAvatar(guest.avatar, uid: nil, pending: guest.pending)
+            DiaryProfile.cacheAvatar(prior.avatar, uid: uid, pending: prior.pending)
+        }
+        let chosen = DiaryAvatar(preset: "sticker-sun")
+        DiaryProfile.clearAvatar(uid: nil)
+        DiaryProfile.cacheAvatar(chosen, uid: uid, pending: false)
+        let http = ScriptedDiaryHTTP([refresh, (200, #"{"deleted":true,"id":"\#(original.id)"}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials("saved"), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        try await store.deleteSharedAlbum(original)
+        XCTAssertEqual(store.avatars[0], chosen)
+        XCTAssertEqual(DiaryStore(disk: disk, service: service).avatars[0], chosen)
+    }
+
+    @MainActor
+    func testOnlyExplicitServerTombstoneRemovesCachedAlbumDuringLongPoll() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let original = try cached(snapshot())
+        try disk.save(DiaryArchive(books: [original]))
+        let http = ScriptedDiaryHTTP([refresh, (403, #"{"error":"forbidden"}"#),
+                                      (410, #"{"error":"invalid-invite"}"#), (410, #"{"error":"album-deleted"}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials("saved"), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        for expected in [DiaryServiceError.forbidden, .invalidInvite] {
+            do {
+                try await store.syncOnce(id: original.id, wait: true)
+                XCTFail("The failure should be reported")
+            } catch let error as DiaryServiceError {
+                XCTAssertEqual(error, expected)
+            }
+            XCTAssertEqual(store.archive.current, original)
+        }
+        try await store.syncOnce(id: original.id, wait: true)
+        XCTAssertNil(store.archive.current)
+        XCTAssertNil(try disk.load()?.current)
+    }
+
     private func directoryReply(_ ids: [UUID]) -> (Int, String) {
         let values = ids.map { #"{"stringValue":"\#($0.uuidString)"}"# }.joined(separator: ",")
         let name = "projects/aimasho/databases/(default)/documents/users/u1"
@@ -335,7 +903,9 @@ extension DiaryServiceTests {
         let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: disk.url) }
         let personal = DiaryBook(title: "My private day", date: Date(timeIntervalSince1970: 1_770_000_000), people: [0])
-        let existing = snapshot(), remote = snapshot()
+        let existing = snapshot()
+        var remote = snapshot()
+        remote.place = "Yokohama"
         try disk.save(DiaryArchive(books: [personal, try cached(existing)]))
         let commit = (200, #"{"writeResults":[{}]}"#)
         let directory = directoryReply([existing.id, remote.id])
@@ -354,6 +924,7 @@ extension DiaryServiceTests {
         XCTAssertEqual(store.archive.current, personal)
         XCTAssertEqual(store.book(existing.id)?.sharing?.userID, existing.owner)
         XCTAssertEqual(store.book(remote.id)?.sharing?.base, remote)
+        XCTAssertEqual(store.book(remote.id)?.place, "Yokohama")
 
         try await store.disconnectApple()
         XCTAssertNil(store.appleAccount)
@@ -367,6 +938,7 @@ extension DiaryServiceTests {
             let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
             XCTAssertFalse(body.contains(personal.id.uuidString))
             XCTAssertFalse(body.contains(personal.title))
+            XCTAssertFalse(body.contains("Yokohama"))
         }
     }
 
@@ -423,6 +995,29 @@ extension DiaryServiceTests {
     }
 
     @MainActor
+    func testPreviouslyMixedArchiveStillSyncsOnlyTheSignedInUsersBook() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let mine = snapshot(), other = snapshot(owner: "u2")
+        try disk.save(DiaryArchive(books: [try cached(mine), try cached(other)]))
+        var newer = mine
+        newer.revision += 1
+        let read = (200, String(decoding: try JSONEncoder().encode(newer), as: UTF8.self))
+        let http = ScriptedDiaryHTTP([refresh, read])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials("guest-token"), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        try await store.syncOnce(id: mine.id)
+        XCTAssertEqual(store.book(mine.id)?.sharing?.base, newer)
+        do {
+            try await store.syncOnce(id: other.id)
+            XCTFail("The other account's diary must not sync")
+        } catch DiaryServiceError.authentication {}
+        XCTAssertEqual(store.book(other.id)?.sharing?.base, other)
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 2)
+    }
+
+    @MainActor
     func testMixedAccountArchiveCannotBeLinkedOrRecovered() async throws {
         let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: disk.url) }
@@ -445,6 +1040,71 @@ extension DiaryServiceTests {
 }
 
 extension DiaryServiceTests {
+    @MainActor
+    func testRestoredBooksDoNotStartAnonymousSessionsBeforeAppleRecovery() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let original = snapshot()
+        let archive = DiaryArchive(books: [try cached(original)])
+        try disk.save(archive)
+        let credentials = TestCredentials()
+        let http = ScriptedDiaryHTTP([appleReply(), invite])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        let token = String(repeating: "a", count: 43)
+        let operations: [@MainActor () async throws -> Void] = [
+            { try await store.syncOnce(id: original.id) },
+            { _ = try await store.createShared(title: "New", date: .now, name: "Alex") },
+            { _ = try await store.previewShared(token: token) },
+            { _ = try await store.joinShared(token: token, name: "Alex") },
+            { try await store.openShared(id: original.id) },
+            { _ = try await store.inviteShared(id: original.id) }
+        ]
+        for operation in operations {
+            do {
+                try await operation()
+                XCTFail("Sharing must wait for the original account")
+            } catch {
+                XCTAssertEqual(error as? DiaryServiceError, .authentication)
+            }
+        }
+        let requests = await http.requests
+        XCTAssertTrue(requests.isEmpty, "Do not create a replacement account or consume a one-use invitation")
+        let saved = try await credentials.load()
+        XCTAssertNil(saved)
+        XCTAssertEqual(try disk.load(), archive)
+
+        try await store.connectApple(proof, mode: .recover(uid: original.owner))
+        let ticket = try await store.inviteShared(id: original.id)
+        XCTAssertEqual(ticket.token, "one-use")
+    }
+
+    @MainActor
+    func testAnotherSessionCannotConsumeAnInviteForARestoredArchive() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        let archive = DiaryArchive(books: [try cached(snapshot(owner: "original"))])
+        try disk.save(archive)
+        let other = snapshot()
+        let joined = (200, String(decoding: try JSONEncoder().encode(other), as: UTF8.self))
+        for cachedSession in [false, true] {
+            let credentials = TestCredentials("previous-token")
+            let http = ScriptedDiaryHTTP([refresh, joined])
+            let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+            if cachedSession { _ = try await service.userID() }
+            let store = DiaryStore(disk: disk, service: service)
+            do {
+                _ = try await store.joinShared(token: String(repeating: "a", count: 43), name: "Alex")
+                XCTFail("A different UID must not be allowed to join")
+            } catch DiaryServiceError.authentication {}
+            let requests = await http.requests
+            XCTAssertEqual(requests.map { $0.url?.host }, ["securetoken.googleapis.com"])
+            let saved = try await credentials.load()
+            XCTAssertEqual(saved, cachedSession ? "rotated" : "previous-token")
+            XCTAssertEqual(try disk.load(), archive)
+        }
+    }
+
     @MainActor
     func testRestoredArchiveWithoutKeychainCanOnlyRecoverItsOriginalUID() async throws {
         let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))

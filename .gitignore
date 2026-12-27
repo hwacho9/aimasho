@@ -31,3 +31,9 @@ firepit-log.txt
 *.mobileprovision
 *.xcarchive/
 *.ipa
+
+# Local App Store artwork, screenshot drafts and exported operations report
+/AppStore/Creative/
+/AppStore/Icons/
+/AppStore/Screenshots/
+/output/pdf/DiaryRoll-Firebase.pdf

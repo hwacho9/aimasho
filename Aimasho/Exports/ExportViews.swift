@@ -26,7 +26,8 @@ struct RecapView: View {
         NavigationStack {
             Group {
                 if book.photos.isEmpty {
-                    ContentUnavailableView(lang("사진 한 장으로 시작해요", "写真一枚から作れます"),
+                    ContentUnavailableView(lang("사진 한 장으로 시작해요", "写真一枚から作れます",
+                                                "Add a photo to start your recap"),
                                            systemImage: "photo.badge.plus")
                 } else {
                     let chosen = selection.pictures(in: book)
@@ -34,13 +35,14 @@ struct RecapView: View {
                     let recipe = PrintRecipe.recap(book: book, frame: frame, selection: selection,
                                                    includeTitle: includeTitle, includeNote: includeNote)
                     PrintPanel(lang: lang, recipe: recipe, height: 328) {
-                        Picker(lang("프레임", "フレーム"), selection: $frame) {
-                            Text(lang("피크닉", "ピクニック")).tag(PrintRecipe.Frame.paper)
-                            Text(lang("필름", "フィルム")).tag(PrintRecipe.Frame.film)
-                            Text(lang("민트 모눈", "ミント方眼")).tag(PrintRecipe.Frame.grid)
+                        Picker(lang("프레임", "フレーム", "Frame"), selection: $frame) {
+                            Text(lang("피크닉", "ピクニック", "Picnic")).tag(PrintRecipe.Frame.paper)
+                            Text(lang("필름", "フィルム", "Film")).tag(PrintRecipe.Frame.film)
+                            Text(lang("민트 모눈", "ミント方眼", "Mint grid")).tag(PrintRecipe.Frame.grid)
                         }
                         .pickerStyle(.segmented)
                         .accessibilityIdentifier("recap.frame")
+                        .onChange(of: frame) { DiaryAnalytics.shared.action(.recapFrameChanged) }
                         photoPicker(chosen)
                         PrintPrivacy(lang: lang, isPage: false,
                                      notes: lastHour.flatMap { book.scene(at: $0).notes.last }.map { [$0] } ?? [],
@@ -49,35 +51,41 @@ struct RecapView: View {
                 }
             }
             .background(Theme.paper)
-            .navigationTitle(lang("오늘의 한 장", "一日のまとめ"))
+            .navigationTitle(lang("오늘의 한 장", "一日のまとめ", "Recap"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(lang("닫기", "閉じる")) { dismiss() }
+                    Button(lang("닫기", "閉じる", "Close")) {
+                        DiaryAnalytics.shared.action(.recapClose)
+                        dismiss()
+                    }
                 }
             }
         }
         .diarySheet()
+        .diaryScreen(.recap)
     }
 
     private func photoPicker(_ chosen: [DiaryPhoto]) -> some View {
         let full = chosen.count == StorySelection.limit
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(lang("시간순으로 담기", "時間順に並べる")).font(.headline)
+                Text(lang("시간순으로 담기", "時間順に並べる", "By time taken")).font(.headline)
                 Spacer(minLength: 2)
                 if book.photos.count >= 3 {
                     Button {
+                        DiaryAnalytics.shared.action(.recapPickThree)
                         selection.chooseThreeMoments(in: book)
                         includeNote = false
                     } label: {
-                        Label(lang("외출 세 컷", "おでかけ3枚"), systemImage: "sparkles")
+                        Label(lang("외출 세 컷", "おでかけ3枚", "Pick 3"), systemImage: "sparkles")
                             .font(.caption.bold()).padding(.horizontal, 9).frame(height: 31)
                             .background(Theme.linen, in: Capsule()).frame(minHeight: 44)
                     }
-                    .accessibilityHint(lang("첫 장과 중간 시각에 가까운 장, 마지막 장을 골라요", "最初・中間に近い時刻・最後の写真を選びます"))
+                    .accessibilityHint(lang("첫 장과 중간 시각에 가까운 장, 마지막 장을 골라요", "最初・中間に近い時刻・最後の写真を選びます",
+                                            "Selects the first and last photos and one taken near the midpoint."))
                     .accessibilityIdentifier("recap.three")
                     .buttonStyle(.plain).foregroundStyle(Theme.teal)
                 }
@@ -86,8 +94,10 @@ struct RecapView: View {
                     .font(.subheadline.bold().monospacedDigit()).foregroundStyle(Theme.teal)
             }
             Text(full && book.photos.count > chosen.count
-                 ? lang("사진을 바꾸려면 선택한 사진을 먼저 눌러 빼세요.", "入れ替えるには、選んだ写真をタップして外します。")
-                 : lang("사진을 1~4장 골라요. 별표는 일기에 남아요.", "写真を1〜4枚選べます。星は日記に残ります。"))
+                 ? lang("사진을 바꾸려면 선택한 사진을 먼저 눌러 빼세요.", "入れ替えるには、選んだ写真をタップして外します。",
+                        "To swap photos, tap a selected photo to remove it first.")
+                 : lang("사진을 1~4장 골라요. 별표는 일기에 남아요.", "写真を1〜4枚選べます。星は日記に残ります。",
+                        "Choose 1–4 photos. Your favorites stay in your diary."))
                 .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 10) {
@@ -95,6 +105,8 @@ struct RecapView: View {
                         let index = chosen.firstIndex { $0.id == photo.id }
                         VStack(spacing: 0) {
                             Button {
+                                if index == nil { DiaryAnalytics.shared.action(.recapSelectPhoto) }
+                                else { DiaryAnalytics.shared.action(.recapDeselectPhoto) }
                                 selection.toggle(photo.id)
                                 if chosen.last?.id != selection.pictures(in: book).last?.id {
                                     includeNote = false
@@ -104,10 +116,13 @@ struct RecapView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(full && index == nil)
-                            .accessibilityLabel(lang("사진", "写真") + " " + photo.time)
+                            .accessibilityLabel(lang("사진", "写真", "Photo") + " " + photo.time)
                             .accessibilityAddTraits(index == nil ? [] : .isSelected)
                             .accessibilityIdentifier("recap.pick.\(photo.id)")
-                            Button { onPick(photo.id) } label: {
+                            Button {
+                                DiaryAnalytics.shared.action(.recapFavoriteToggle)
+                                onPick(photo.id)
+                            } label: {
                                 HStack(spacing: 5) {
                                     Text(verbatim: photo.time)
                                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -118,7 +133,8 @@ struct RecapView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(photo.time + (photo.isPick
-                                ? lang(" 즐겨찾기 해제", " お気に入りから外す") : lang(" 즐겨찾기 추가", " お気に入りに追加")))
+                                ? lang(" 즐겨찾기 해제", " お気に入りから外す", ", remove from favorites")
+                                : lang(" 즐겨찾기 추가", " お気に入りに追加", ", add to favorites")))
                             .accessibilityIdentifier("recap.star.\(photo.id)")
                         }
                     }
@@ -132,7 +148,7 @@ struct RecapView: View {
         let shape = RoundedRectangle(cornerRadius: 10)
         return Group {
             if let image = PhotoFiles.preview(photo.source) {
-                image.resizable().scaledToFill()
+                image.resizable().scaledToFit()
             } else {
                 Image(systemName: "exclamationmark.triangle")
             }
@@ -168,7 +184,7 @@ struct PageExportView: View {
         NavigationStack {
             Group {
                 if recipe.times.isEmpty {
-                    ContentUnavailableView(lang("사진을 먼저 추가해 주세요", "まず写真を追加してください"),
+                    ContentUnavailableView(lang("사진을 먼저 추가해 주세요", "まず写真を追加してください", "Add a photo first"),
                                            systemImage: "photo.badge.plus")
                 } else {
                     PrintPanel(lang: lang, recipe: recipe, height: 408) {
@@ -178,17 +194,21 @@ struct PageExportView: View {
                 }
             }
             .background(Theme.paper)
-            .navigationTitle(lang("일기 페이지", "日記のページ"))
+            .navigationTitle(lang("일기 페이지", "日記のページ", "Diary page"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(lang("닫기", "閉じる")) { dismiss() }
+                    Button(lang("닫기", "閉じる", "Close")) {
+                        DiaryAnalytics.shared.action(.pageExportClose)
+                        dismiss()
+                    }
                 }
             }
         }
         .diarySheet()
+        .diaryScreen(.pageExport)
     }
 }
 
@@ -200,15 +220,26 @@ private struct PrintPrivacy: View {
     @Binding var includeNote: Bool
 
     var body: some View {
+        // Other selections and incoming edits can reset approval without a tap.
+        let title = Binding(get: { includeTitle }, set: {
+            DiaryAnalytics.shared.action(.exportTitleToggle)
+            includeTitle = $0
+        })
+        let note = Binding(get: { includeNote }, set: {
+            DiaryAnalytics.shared.action(.exportNoteToggle)
+            includeNote = $0
+        })
         VStack(alignment: .leading, spacing: 8) {
-            Toggle(isPage ? lang("일기와 장면 제목 넣기", "日記と場面のタイトルを入れる")
-                          : lang("일기 제목 넣기", "日記のタイトルを入れる"), isOn: $includeTitle)
+            Toggle(isPage ? lang("일기와 장면 제목 넣기", "日記と場面のタイトルを入れる", "Include diary and scene titles")
+                          : lang("일기 제목 넣기", "日記のタイトルを入れる", "Include diary title"), isOn: title)
                 .accessibilityIdentifier("print.title")
             if !notes.isEmpty {
-                Toggle(isOn: $includeNote) {
+                Toggle(isOn: note) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(isPage ? lang("이 페이지의 한마디 \(notes.count)개 넣기", "このページのひと言を\(notes.count)件入れる")
-                                    : lang("마지막 사진 시간대의 한마디 넣기", "最後の写真の時間帯のひと言を入れる"))
+                        Text(isPage ? lang("이 페이지의 한마디 \(notes.count)개 넣기", "このページのひと言を\(notes.count)件入れる",
+                                           "Include \(lang.count(notes.count, "note")) on this page")
+                                    : lang("마지막 사진 시간대의 한마디 넣기", "最後の写真の時間帯のひと言を入れる",
+                                           "Include the note from the last photo’s scene"))
                         Text(verbatim: notes.map(\.body).joined(separator: " · "))
                             .font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
                     }
@@ -216,7 +247,8 @@ private struct PrintPrivacy: View {
                 .accessibilityIdentifier("print.note")
             }
             Text(lang("날짜와 시각은 항상 표시돼요. 작성자 이름은 표시하지 않아요.",
-                      "日付と時刻は常に表示されます。投稿者名は表示しません。"))
+                      "日付と時刻は常に表示されます。投稿者名は表示しません。",
+                      "Dates and times are always visible. Author names are hidden."))
                 .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .font(.subheadline).toggleStyle(.switch).tint(Theme.teal)
@@ -237,17 +269,18 @@ private struct PrintPanel<Choices: View>: View {
             VStack(spacing: 16) {
                 Group {
                     if recipe.times.isEmpty {
-                        Label(lang("사진을 1~4장 골라 주세요", "写真を1〜4枚選んでください"), systemImage: "photo")
+                        Label(lang("사진을 1~4장 골라 주세요", "写真を1〜4枚選んでください", "Choose 1–4 photos"), systemImage: "photo")
                     } else if completed != recipe {
                         ProgressView()
                     } else if let output {
                         Image(decorative: output.image, scale: 3)
                             .resizable().scaledToFit()
                             .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
-                            .accessibilityLabel(lang("저장할 이미지", "保存する画像"))
+                            .accessibilityLabel(lang("저장할 이미지", "保存する画像", "Image preview"))
                     } else {
                         Label(lang("이미지를 만들 수 없어요. 사진을 확인해 주세요.",
-                                   "画像を作れませんでした。写真を確認してください。"),
+                                   "画像を作れませんでした。写真を確認してください。",
+                                   "Couldn’t create the image. Check your photos."),
                               systemImage: "exclamationmark.triangle")
                             .font(.subheadline)
                     }
@@ -275,6 +308,7 @@ private struct PrintPanel<Choices: View>: View {
         .task(id: recipe) {
             let image = await recipe.render()
             guard !Task.isCancelled else { return }
+            if image == nil, !recipe.times.isEmpty { DiaryAnalytics.shared.action(.exportRenderFailed) }
             output = image
             completed = recipe
         }
@@ -304,7 +338,7 @@ private struct SaveOrShare: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: save) {
-                Label(lang("PNG 저장", "PNGを保存"), systemImage: "arrow.down.to.line")
+                Label(lang("PNG 저장", "PNGを保存", "Save PNG"), systemImage: "arrow.down.to.line")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(ActionPill())
@@ -315,19 +349,23 @@ private struct SaveOrShare: View {
                 item: SharePNG(data: output.data, name: output.filename),
                 preview: SharePreview(output.filename, image: Image(decorative: output.image, scale: 3))
             ) {
-                Label(lang("공유", "共有"), systemImage: "square.and.arrow.up")
+                Label(lang("공유", "共有", "Share"), systemImage: "square.and.arrow.up")
             }
             .buttonStyle(ActionPill(tint: Theme.teal))
             .accessibilityIdentifier("print.share")
+            .simultaneousGesture(TapGesture().onEnded { DiaryAnalytics.shared.action(.exportShareTap) })
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            Button(lang("확인", "OK")) { message = nil }
+            Button(lang("확인", "OK", "OK")) { message = nil }
         }
         #if os(macOS)
         .fileExporter(isPresented: $exportFile, document: PNGDocument(data: output.data),
                       contentType: .png, defaultFilename: output.filename) { result in
-            if case let .failure(error) = result, (error as NSError).code != NSUserCancelledError {
-                message = lang("파일을 저장하지 못했어요.", "ファイルを保存できませんでした。")
+            switch result {
+            case .success: break
+            case let .failure(error) where (error as NSError).code == NSUserCancelledError: break
+            case .failure:
+                message = lang("파일을 저장하지 못했어요.", "ファイルを保存できませんでした。", "Couldn’t save the file.")
             }
         }
         #endif
@@ -335,24 +373,30 @@ private struct SaveOrShare: View {
 
     private func save() {
         #if os(iOS)
+        DiaryAnalytics.shared.action(.exportSave)
         saving = true
         let data = output.data
         Task { @MainActor in
             defer { saving = false }
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized || status == .limited else {
+                DiaryAnalytics.shared.action(.exportAccessDenied)
                 message = lang("설정에서 사진 추가를 허용하거나 공유 메뉴에서 파일로 저장해 주세요.",
-                               "設定で写真の追加を許可するか、共有メニューからファイルに保存してください。")
+                               "設定で写真の追加を許可するか、共有メニューからファイルに保存してください。",
+                               "In Settings, allow \(Brand.name) to add photos, or choose Save to Files from the share menu.")
                 return
             }
             do {
                 try await PHPhotoLibrary.shared().performChanges {
                     PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
                 }
-                message = lang("사진 앱에 저장했어요.", "写真に保存しました。")
+                DiaryAnalytics.shared.action(.exportSaved)
+                message = lang("사진 앱에 저장했어요.", "写真に保存しました。", "Saved to Photos.")
             } catch {
+                DiaryAnalytics.shared.action(.exportSaveFailed)
                 message = lang("사진 앱에 저장하지 못했어요. 공유 메뉴에서 파일로 저장할 수 있어요.",
-                               "写真に保存できませんでした。共有メニューからファイルに保存できます。")
+                               "写真に保存できませんでした。共有メニューからファイルに保存できます。",
+                               "Couldn’t save to Photos. You can choose Save to Files from the share menu.")
             }
         }
         #elseif os(macOS)

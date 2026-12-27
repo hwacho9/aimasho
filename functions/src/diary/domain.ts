@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+
+export const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
 export class DiaryError extends Error {
   constructor(readonly status: number, code: string) { super(code); }
 }
@@ -32,6 +36,28 @@ function text(value: unknown, limit: number, empty = false) {
   return trimmed;
 }
 
+function placeName(value: unknown) {
+  const place = text(value, 80, true);
+  requireValid(!/[\n\r\v\f\u0085\u2028\u2029]/u.test(place));
+  return place;
+}
+
+function optionalPlace(value: unknown) {
+  return value === undefined ? {} : { place: placeName(value) };
+}
+
+// Up to 200 photos, four per page. An offline scene edit may arrive before
+// its uploads, so bound keys by diary capacity, not the current photo count.
+const pageKeys = Array.from({ length: 50 }, (_, i) => String(i));
+function pagePlaceNames(value: unknown) {
+  const result: Record<string, string> = {};
+  for (const [key, name] of Object.entries(fields(value, pageKeys))) {
+    const place = placeName(name);
+    if (place) result[key] = place;
+  }
+  return result;
+}
+
 function timeZone(value: unknown) {
   requireValid(typeof value === "string" && /^[A-Za-z_][-A-Za-z_0-9+/]{0,95}$/.test(value));
   try {
@@ -41,6 +67,7 @@ function timeZone(value: unknown) {
 }
 
 const kinds = ["train", "soda", "shell", "sun", "cherry", "heart", "flower", "camera"];
+const avatarPresets = new Set(["avatar-0", "avatar-1", "avatar-2", "avatar-3", ...kinds.map(kind => "sticker-" + kind)]);
 function position(x: unknown, y: unknown) {
   requireValid(typeof x === "number" && x >= 0 && x <= 1 && typeof y === "number" && y >= 0 && y <= 1);
   return { x, y };
@@ -70,19 +97,29 @@ function items<T extends { id: string }>(value: unknown, decode: (item: unknown)
   return result;
 }
 
+function orderedPhotos(value: unknown) {
+  requireValid(Array.isArray(value) && value.length >= 2 && value.length <= 200);
+  const ids = value.map(uuid);
+  requireValid(new Set(ids).size === ids.length);
+  return ids;
+}
+
 function scene(value: unknown) {
-  const { hour, title, notes, stickers } = fields(value, ["hour", "title", "notes", "stickers"]);
+  const { hour, title, notes, stickers, photoOrder, pagePlaces } = fields(value,
+    ["hour", "title", "notes", "stickers", "photoOrder", "pagePlaces"]);
   return { hour: integer(hour, 0, 23), title: text(title, 60, true),
-    notes: items(notes, note), stickers: items(stickers, sticker) };
+    notes: items(notes, note), stickers: items(stickers, sticker),
+    ...(pagePlaces === undefined ? {} : { pagePlaces: pagePlaceNames(pagePlaces) }),
+    ...(photoOrder === undefined ? {} : { photoOrder: orderedPhotos(photoOrder) }) };
 }
 
 // The native client recompresses before upload. Bound both compressed size and decoded
 // dimensions before a member's device is asked to open another member's image.
-function jpeg(value: unknown) {
+function jpeg(value: unknown, maxBytes = 700_000, squareSide?: number) {
   requireValid(typeof value === "string");
-  if (value.length > 4 * Math.ceil(700_000 / 3)) throw new DiaryError(413, "too-large");
+  if (value.length > 4 * Math.ceil(maxBytes / 3)) throw new DiaryError(413, "too-large");
   const bytes = Buffer.from(value, "base64");
-  if (bytes.length > 700_000) throw new DiaryError(413, "too-large");
+  if (bytes.length > maxBytes) throw new DiaryError(413, "too-large");
   requireValid(bytes.length >= 16 && bytes.toString("base64") === value
     && bytes.readUInt16BE(0) === 0xffd8 && bytes.readUInt16BE(bytes.length - 2) === 0xffd9);
   let frame = false;
@@ -104,6 +141,7 @@ function jpeg(value: unknown) {
       const width = bytes.readUInt16BE(offset + 5);
       requireValid(height && width);
       if (width > 4096 || height > 4096) throw new DiaryError(413, "too-large");
+      if (squareSide !== undefined) requireValid(width === squareSide && height === squareSide);
       frame = true;
     }
     offset += length;
@@ -111,10 +149,45 @@ function jpeg(value: unknown) {
   throw new DiaryError(400, "invalid");
 }
 
+function avatar(value: unknown) {
+  if (value === null) return null;
+  const { preset, jpeg: data } = fields(value, ["preset", "jpeg"]);
+  if (preset !== undefined) {
+    requireValid(typeof preset === "string" && avatarPresets.has(preset) && data === undefined);
+    return { preset };
+  }
+  return { jpeg: jpeg(data, 24_000, 160).toString("base64") };
+}
+
+function recipients(value: unknown) {
+  requireValid(Array.isArray(value) && value.length > 0 && value.length <= 7);
+  const friends = value.map(item => {
+    const { uid, sourceID } = fields(item, ["uid", "sourceID"]);
+    requireValid(typeof uid === "string" && uid.length && uid.length <= 128);
+    return { uid, sourceID: uuid(sourceID) };
+  });
+  requireValid(new Set(friends.map(friend => friend.uid)).size === friends.length);
+  return friends;
+}
+
 export function command(input: unknown) {
   requireValid(input && typeof input === "object");
   const { action } = input as Fields;
   const read = (...keys: string[]) => fields(input, ["action", ...keys]);
+  if (action === "avatar") {
+    read();
+    return { action } as const;
+  }
+  if (action === "inbox") {
+    read();
+    return { action } as const;
+  }
+  if (action === "activity") {
+    read();
+    return { action } as const;
+  }
+  if (action === "setAvatar") return { action, avatar: avatar(read("avatar").avatar) } as const;
+  if (action === "avatars") return { action, id: uuid(read("id").id) } as const;
   if (action === "join" || action === "preview") {
     const { token, name } = action === "preview" ? read("token") : read("token", "name");
     requireValid(typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token));
@@ -123,14 +196,33 @@ export function command(input: unknown) {
   }
   const id = uuid((input as Fields).id);
   switch (action) {
-    case "create": {
-      const { name, title, date, dayZone } = read("id", "name", "title", "date", "dayZone");
-      return { action, id, name: text(name, 30), title: text(title, 60),
-        date: integer(date, -62_135_596_800, 253_402_300_799), dayZone: timeZone(dayZone) } as const;
+    case "create":
+    case "updateAlbum": {
+      const { name, revision, title, date, dayZone, friends, place } = read("id", "title", "date", "dayZone", "place",
+        ...action === "create" ? ["name", "friends"] : ["revision"]);
+      const album = { id, title: text(title, 60), date: integer(date, -62_135_596_800, 253_402_300_799),
+        dayZone: timeZone(dayZone), ...optionalPlace(place) };
+      if (action === "create") return { action, ...album, name: text(name, 30),
+        ...(friends === undefined ? {} : { friends: recipients(friends) }) } as const;
+      return { action, ...album, revision: integer(revision, 0, Number.MAX_SAFE_INTEGER) } as const;
     }
-    case "invite":
+    case "deleteAlbum":
+      return { action, id, revision: integer(read("id", "revision").revision, 0, Number.MAX_SAFE_INTEGER) } as const;
+    case "accept":
+      return { action, id, name: text(read("id", "name").name, 30) } as const;
+    case "decline":
       read("id");
       return { action, id } as const;
+    case "pending":
+      read("id");
+      return { action, id } as const;
+    case "inviteFriends":
+      return { action, id, friends: recipients(read("id", "friends").friends) } as const;
+    case "invite": {
+      const { reusable } = read("id", "reusable");
+      requireValid(reusable === undefined || reusable === true);
+      return { action, id, reusable } as const;
+    }
     case "read": {
       const { revision } = read("id", "revision");
       return { action, id, revision: revision === undefined ? undefined : integer(revision, 0, Number.MAX_SAFE_INTEGER) } as const;
@@ -139,12 +231,13 @@ export function command(input: unknown) {
     case "remove":
       return { action, id, photoID: uuid(read("id", "photoID").photoID) } as const;
     case "add": {
-      const { photoID, minute, jpeg: data } = read("id", "photoID", "minute", "jpeg");
-      return { action, id, photoID: uuid(photoID), minute: integer(minute, 0, 1439), jpeg: jpeg(data) } as const;
+      const { photoID, minute, jpeg: data, place } = read("id", "photoID", "minute", "jpeg", "place");
+      return { action, id, photoID: uuid(photoID), minute: integer(minute, 0, 1439),
+        ...optionalPlace(place), jpeg: jpeg(data) } as const;
     }
     case "retime": {
-      const { photoID, minute } = read("id", "photoID", "minute");
-      return { action, id, photoID: uuid(photoID), minute: integer(minute, 0, 1439) } as const;
+      const { photoID, minute, place } = read("id", "photoID", "minute", "place");
+      return { action, id, photoID: uuid(photoID), minute: integer(minute, 0, 1439), ...optionalPlace(place) } as const;
     }
     case "edit": {
       const { revision, scene: value } = read("id", "revision", "scene");
@@ -156,22 +249,95 @@ export function command(input: unknown) {
 
 export type Command = ReturnType<typeof command>;
 export type Snapshot = {
-  id: string; title: string; date: number; dayZone: string; owner: string; revision: number;
+  id: string; title: string; date: number; dayZone: string; place?: string; owner: string; revision: number;
   members: { uid: string; name: string }[];
-  photos: { id: string; minute: number; uid: string }[];
+  photos: { id: string; minute: number; uid: string; place?: string }[];
   scenes: ReturnType<typeof scene>[];
 };
 
-export function requireMember(book: Snapshot | undefined, uid: string): asserts book is Snapshot {
-  if (!book || !book.members.some(member => member.uid === uid)) throw new DiaryError(403, "forbidden");
+export type StoredAlbum = Snapshot | { deleted: true; ownerHash: string; memberHashes: string[] };
+
+export function requireMember(book: StoredAlbum | undefined, uid: string): asserts book is Snapshot {
+  if (book && "deleted" in book) {
+    if (book.memberHashes.includes(hash(uid))) throw new DiaryError(410, "album-deleted");
+    throw new DiaryError(403, "forbidden");
+  }
+  if (!book?.members.some(member => member.uid === uid)) throw new DiaryError(403, "forbidden");
+}
+
+// Keep a permanent marker so that delayed create requests cannot revive a deleted album.
+// Only the original owner can repeat cleanup after a lost response.
+export function albumDeletion(book: StoredAlbum | undefined, uid: string, revision: number) {
+  if (book && "deleted" in book && book.ownerHash === hash(uid)) return null;
+  requireMember(book, uid);
+  if (book.owner !== uid) throw new DiaryError(403, "forbidden");
+  if (book.revision !== revision) throw new DiaryError(409, "conflict");
+  const members = book.members.map(member => member.uid);
+  const marker: StoredAlbum = { deleted: true, ownerHash: hash(uid), memberHashes: members.map(hash) };
+  return { marker, members };
+}
+
+// Older clients omit place. Only an explicitly empty name removes it.
+function updatePlace(target: { place?: string }, place?: string) {
+  if (place === undefined || place === (target.place ?? "")) return false;
+  if (place) target.place = place;
+  else delete target.place;
+  return true;
+}
+
+// The transaction checks membership before calling this, and only increments
+// the revision if at least one album field actually changed.
+export function updateAlbum(book: Snapshot, uid: string, change: Extract<Command, { action: "updateAlbum" }>) {
+  if (book.owner !== uid) throw new DiaryError(403, "forbidden");
+  if (book.revision !== change.revision) throw new DiaryError(409, "conflict");
+  const placeChanged = updatePlace(book, change.place);
+  if (!placeChanged && book.title === change.title && book.date === change.date && book.dayZone === change.dayZone) return false;
+  book.title = change.title;
+  book.date = change.date;
+  book.dayZone = change.dayZone;
+  return true;
+}
+
+function hasContent(page: Snapshot["scenes"][number]) {
+  return Boolean(page.title || page.notes.length || page.stickers.length || page.photoOrder || page.pagePlaces);
+}
+
+// A photo leaving its hour must also leave that hour's layout in the same write.
+export function prunePhotoOrder(book: Snapshot, photo: Snapshot["photos"][number]) {
+  const page = book.scenes.find(item => item.hour === Math.floor(photo.minute / 60));
+  if (!page?.photoOrder) return;
+  page.photoOrder = page.photoOrder.filter(id => id !== photo.id);
+  if (page.photoOrder.length < 2) delete page.photoOrder;
+  if (!hasContent(page)) book.scenes = book.scenes.filter(item => item !== page);
+}
+
+// The transaction checks authorship first. The client updates the hour's
+// page names separately when a layout change also moves or removes a page.
+export function retimePhoto(book: Snapshot, photo: Snapshot["photos"][number], change: Extract<Command, { action: "retime" }>) {
+  const placeChanged = updatePlace(photo, change.place);
+  if (photo.minute === change.minute) return placeChanged;
+  if (Math.floor(photo.minute / 60) !== Math.floor(change.minute / 60)) prunePhotoOrder(book, photo);
+  photo.minute = change.minute;
+  return true;
 }
 
 // Editing a page is atomic. Peers can decorate it together, but no one can erase,
 // claim, reorder or overwrite someone else's note, even by supplying a different UID.
 export function editScene(book: Snapshot, uid: string, edit: Extract<Command, { action: "edit" }>) {
   if (book.revision !== edit.revision) throw new DiaryError(409, "conflict");
-  const next = edit.scene;
+  const next = { ...edit.scene };
   const previous = book.scenes.find(page => page.hour === next.hour);
+  // Omitted by legacy clients. An explicit map replaces the entire hour,
+  // including an empty map when the last page name is removed.
+  if (next.pagePlaces === undefined && previous?.pagePlaces) next.pagePlaces = previous.pagePlaces;
+  if (next.pagePlaces && !Object.keys(next.pagePlaces).length) delete next.pagePlaces;
+  if (next.photoOrder) {
+    const available = new Set(book.photos.filter(photo => Math.floor(photo.minute / 60) === next.hour).map(photo => photo.id));
+    requireValid(next.photoOrder.every(id => available.has(id)));
+  } else if (previous?.photoOrder) {
+    // Older clients omit layout data when editing a title, sticker or note.
+    next.photoOrder = previous.photoOrder;
+  }
   const others = (page?: typeof next) => page?.notes.filter(note => note.uid !== uid) ?? [];
   const before = others(previous);
   const after = others(next);
@@ -181,6 +347,6 @@ export function editScene(book: Snapshot, uid: string, edit: Extract<Command, { 
     throw new DiaryError(403, "forbidden");
   }
   const pages = book.scenes.filter(page => page.hour !== next.hour);
-  if (next.title || next.notes.length || next.stickers.length) pages.push(next);
+  if (hasContent(next)) pages.push(next);
   book.scenes = pages.sort((a, b) => a.hour - b.hour);
 }

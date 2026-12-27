@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["F9MX7RDJ9F.app.aimasho.diary"],
+        "components": [{ "/": "/join" }]
+      }
+    ]
+  }
+}
