@@ -398,6 +398,21 @@ final class DiaryNotifications: ObservableObject {
         await task.value
     }
 
+    // The deletion endpoint has already removed every registration. Sending an
+    // opt-out now could try to authenticate as a new anonymous user.
+    func clearDeletedAccount() {
+        generation += 1
+        refreshID += 1
+        enabled = false
+        route = nil
+        uid = nil
+        client = nil
+        preferences.removeObject(forKey: "diary.notificationInstallation")
+        preferences.removeObject(forKey: "diary.pushRegistered")
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        UIApplication.shared.unregisterForRemoteNotifications()
+    }
+
     func disconnect() async {
         enabled = false
         route = nil

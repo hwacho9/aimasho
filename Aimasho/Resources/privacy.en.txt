@@ -1,0 +1,31 @@
+DiaryRoll beta privacy policy
+Private diaries stay on this device. Diaries you start sharing are stored on a server. Previewing an invitation can create an anonymous guest account. Analytics and push alerts are separate choices.
+
+On your device
+The app can read capture time and location from camera or selected photos. It removes original GPS metadata from diary images and records the time and chosen place names separately. Private diaries, personal friend tags and decoration preferences do not sync to our server. Device backups, the photo library and exported copies are managed separately.
+
+Account and profile
+We use Firebase user IDs, credentials, IP addresses, device request information, request counts and shared diary lists for authentication, recovery and abuse prevention. Apple sign-in uses an Apple identifier and credentials without requesting your real name or email. Shared diaries display your chosen name and picture. A guest picture may upload when you first share.
+
+Invitations and collaboration
+To verify invitations and sync diaries, we store invitations and responses, expiry times, diary and member IDs, titles, dates, time zones, photo copies, times, place names, notes, stickers, layouts and edits. A shared diary may remain after a failed or declined invitation. Link holders can see the title and member count. Direct invitees also see the sender’s name. Members can see previous entries and recognize the same account across diaries.
+
+Reports and blocks
+For review, we store the reporter and target IDs, diary ID, reason, optional details, submission time and review status. No photo is attached automatically. Reports are private to reviewers. Blocking uses account identifiers and the other person’s display name. Blocks last until lifted. Reports have no automatic expiry. Deleting either account removes the related reports and blocks.
+
+Optional features and alerts
+Apple Maps receives your search query if you search, or coordinates rounded to 0.01 degrees if you find a place from a photo. Enter a place manually to skip map lookup.
+Activity alerts use event type and time, hashed account identifiers, diary and photo IDs and page information. Push registration includes an installation ID, Apple device token, language, delivery environment and update time. Apple Push Notification service receives the token, alert text and routing information, without photos or note contents. Turning off push in Settings leaves the in-app inbox available.
+
+Usage analytics
+With your permission on iPhone or iPad, Google Analytics for Firebase measures screen visits, feature use, results and whether a diary was shared or a place entered. This may involve app instance IDs, device and app information and approximate region from IP. Events omit photos, text, place names, coordinates, friend names and invite codes. Stopping analytics in Settings → Privacy resets local analytics data and stops future collection. Previously sent data may remain.
+
+Providers and retention
+Google Firebase Authentication operates in the US. Cloud Functions processes diary requests in Tokyo, Japan. Cloud Firestore stores shared material in the US. Firebase retains authentication IP logs for a few weeks and invitation page Hosting IP logs for a few months. Other authentication information is removed from authentication systems and backups within 180 days of starting deletion.
+We show up to 50 activities from the past 30 days. Invitations last 24 hours. Expired records may remain until a read or update cleans them up. Push registrations not refreshed for 90 days are checked and removed during delivery.
+
+Deletion and safeguards
+Settings → Delete account removes your account, profile, diaries you created for sharing, your photos and notes in other diaries, invitations and push registrations. Private diaries, shared titles, stickers, page locations and saved copies may remain. Diary IDs and hashes of remaining member IDs prevent deleted diaries from reappearing. We block writes during deletion. Account and request token hashes become eligible for automatic removal two hours after completion. We use HTTPS, Keychain for device credentials and server-side membership checks.
+
+Questions and rights
+You or your legal representative can request access, correction, deletion, restricted processing or withdrawal of consent through DiaryRoll beta feedback in TestFlight or your test inviter. Omit passwords, tokens, full invitation links and unrelated photos. Check the app or beta release notes for changes.

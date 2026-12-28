@@ -543,6 +543,61 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testLegalDocumentsOpenOfflineFromSettings() {
+        let app = launch(language: "ko")
+        tap("home.settings", in: app)
+        for (row, heading) in [("settings.terms", "DiaryRoll 테스트 버전 이용약관"),
+                               ("settings.privacyPolicy", "DiaryRoll 테스트 버전 개인정보 처리방침")] {
+            let link = app.buttons[row].firstMatch
+            revealSetting(link, in: app)
+            link.tap()
+            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5))
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        XCTAssertFalse(app.buttons["settings.deleteAccount"].exists)
+    }
+
+    @MainActor
+    func testGuestDeletionCanBeCancelledAndCompletedWithEmulator() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AIMASHO_EMULATOR_HOST"] == "127.0.0.1")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestDiary", "-diary.language", "en"]
+        app.launchEnvironment["AIMASHO_EMULATOR_HOST"] = "127.0.0.1"
+        app.launch()
+        tap("home.sharing", in: app)
+        let title = app.textFields["sharing.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Deletion test")
+        let name = app.textFields["sharing.name"]
+        name.tap()
+        name.typeText("Test")
+        tap("sharing.create", in: app)
+        XCTAssertTrue(app.buttons["sharing.share"].waitForExistence(timeout: 20))
+        tap("sharing.close", in: app)
+        XCTAssertTrue(app.buttons["diary.shared"].waitForExistence(timeout: 8))
+        tap("diary.home", in: app)
+        tap("home.settings", in: app)
+        let link = app.buttons["settings.deleteAccount"].firstMatch
+        revealSetting(link, in: app)
+        link.tap()
+        tap("deletion.request", in: app)
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Cancel"].tap()
+        tap("deletion.request", in: app)
+        XCTAssertTrue(alert.buttons["deletion.confirm"].waitForExistence(timeout: 5))
+        alert.buttons["deletion.confirm"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.staticTexts["Account deleted"].waitForExistence(timeout: 25))
+        app.alerts.buttons["OK"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["home.first"].waitForExistence(timeout: 8))
+        tap("home.settings", in: app)
+        revealSetting(app.buttons["settings.privacyPolicy"].firstMatch, in: app)
+        XCTAssertFalse(app.buttons["settings.deleteAccount"].exists)
+    }
+
+    @MainActor
     func testCreateSharedDiaryAndIssueQRWithEmulator() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["AIMASHO_EMULATOR_HOST"] == "127.0.0.1")
         continueAfterFailure = false

@@ -120,6 +120,18 @@ try {
   assert.equal(sent[0].data.hour, 0);
   assert.ok(!(await nextDayJob.get()).exists);
   console.log("PASS Retimed photo push uses its live day and reaches only compatible devices");
+
+  // A block can arrive after an activity is queued but before APNs delivery.
+  const blockedJob = ref("sharedDiaryActivity", id + "-6");
+  await blockedJob.create({ ...photoAlert, created: Timestamp.now() });
+  await ref("sharedDiaryBlocks", hash(receiver)).set({
+    blocked: [{ uid: author, name: "Friend" }], targets: [hash(author)],
+  });
+  sent.length = 0;
+  await sendDiaryActivity.run({ data: await blockedJob.get() });
+  assert.deepEqual(sent, []);
+  assert.ok(!(await blockedJob.get()).exists);
+  console.log("PASS a block suppresses pushes queued before it was applied");
 } finally {
   await Promise.all(refs.map(doc => doc.delete()));
   await deleteApp(app);

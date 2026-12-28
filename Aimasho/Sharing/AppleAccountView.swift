@@ -3,7 +3,7 @@ import AuthenticationServices
 import CryptoKit
 import SwiftUI
 
-private struct AppleChallenge {
+struct AppleChallenge {
     let nonce = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
     let state = UUID().uuidString
     let mode: AppleLoginMode
@@ -226,9 +226,13 @@ struct AppleAccountSection: View {
                 DiaryAnalytics.shared.action(.accountLogoutCancel)
             }
         } message: {
+            let draftHint = store.hasHiddenPendingEdits
+                ? lang("\n\n차단으로 숨겨진 일기의 미전송 사진과 글은 이 기기에 개인 일기로 남아요.",
+                       "\n\nブロックで非表示になった日記の未送信の写真や文章は、個人の日記としてこの端末に残ります。",
+                       "\n\nUnsent photos and text in hidden diaries will stay on this device as private drafts.") : ""
             Text(lang("이 기기에만 저장한 일기는 남아요. 동기화된 일기는 이 기기에서 지워져요. 같은 계정으로 복원하면 사진 화질이 낮아질 수 있어요. 필요한 원본은 미리 보관해 주세요.",
                       "この端末だけに保存した日記は残ります。同期した日記はこの端末から削除されます。同じアカウントで復元すると写真の画質が下がる場合があります。必要な原本は先に保存してください。",
-                      "Diaries stored only on this device will stay here. Signing out removes local copies of synced diaries. Photos restored with the same account may be lower quality, so save any originals you need first."))
+                      "Diaries stored only on this device will stay here. Signing out removes local copies of synced diaries. Photos restored with the same account may be lower quality, so save any originals you need first.") + draftHint)
         }
         .task { await prepare() }
     }

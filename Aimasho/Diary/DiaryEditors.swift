@@ -277,6 +277,7 @@ struct DetailSheet: View {
 }
 
 struct SettingsSheet: View {
+    @State private var hasSavedAccount = false
     @ObservedObject var store: DiaryStore
     @AppStorage("diary.sharing.nickname", store: .diaryPreferences) private var myName = ""
     @State private var editingName = false
@@ -369,9 +370,17 @@ struct SettingsSheet: View {
                     Section { DiaryPrivacyButton(lang: lang) }
                 }
                 #endif
+                DiaryModerationSettings(store: store, lang: lang)
+                DiaryLegalSettings(lang: lang)
+                DiaryDeletionSettings(store: store, lang: lang, saved: hasSavedAccount)
             }
             .formStyle(.grouped)
             .diaryScreen(.settings)
+            .task(id: store.appleAccount) {
+                // A guest who only previewed an invitation has no shared books.
+                guard let client = store.service as? FirebaseDiaryService else { return }
+                hasSavedAccount = (try? await client.hasSavedAccount()) ?? false
+            }
             .navigationTitle(lang("일기 설정", "日記の設定", "Diary settings"))
             .onChange(of: store.appleAccount) { _, _ in editingName = false }
             .interactiveDismissDisabled(store.accountBusy && !store.restoringBooks)

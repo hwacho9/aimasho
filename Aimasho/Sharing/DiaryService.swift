@@ -148,7 +148,7 @@ protocol DiaryInvitationService: DiaryService {
 }
 
 enum DiaryServiceError: Error, Equatable, Sendable {
-    case notConfigured, authentication, forbidden, invalidInvite, conflict, albumDeleted
+    case notConfigured, authentication, forbidden, invalidInvite, conflict, albumDeleted, blocked, sharedAccount
     case limit, invalidRequest, unavailable, invalidResponse
 }
 
@@ -363,6 +363,128 @@ actor FirebaseDiaryService: DiaryAvatarService, DiaryAlbumService {
         session = nil
     }
 
+    // Looking at Settings must never create an anonymous Firebase account.
+    func deletionReceipt() async throws -> DiaryDeletionReceipt? {
+        guard !changingAccount, signingIn == nil else { throw AppleLoginError.busy }
+        changingAccount = true
+        defer { changingAccount = false }
+        guard let receipt = try DiaryDeletionReceipt.read(await credentials.load()) else { return nil }
+        if receipt.pending != nil { return try await sendDeletion(receipt) }
+        return receipt
+    }
+
+    func hasSavedAccount() async throws -> Bool {
+        try await credentials.load() != nil
+    }
+
+    func deletionAccount(expectedUID: String?) async throws -> DiaryDeletionAccount {
+        guard !changingAccount, let saved = try await credentials.load() else {
+            throw DiaryServiceError.authentication
+        }
+        if let apple = try AppleSession.read(saved) {
+            guard expectedUID == nil || expectedUID == apple.uid else { throw AppleLoginError.conflict }
+            return DiaryDeletionAccount(uid: apple.uid, appleUser: apple.user)
+        }
+        let uid = try await userID(expectedUID: expectedUID)
+        return DiaryDeletionAccount(uid: uid, appleUser: nil)
+    }
+
+    func deleteAccount(_ account: DiaryDeletionAccount, verification: DiaryAppleVerification?) async throws -> DiaryDeletionReceipt {
+        guard !changingAccount, signingIn == nil else { throw AppleLoginError.busy }
+        changingAccount = true
+        defer { changingAccount = false }
+        guard let saved = try await credentials.load() else { throw DiaryServiceError.authentication }
+        let auth: DiaryIdentity
+        var manualRevocation = false
+        if let apple = try AppleSession.read(saved) {
+            // A new Apple proof is required. Never create a new UID on the removal path.
+            guard let verification, apple.uid == account.uid, apple.user == account.appleUser,
+                  verification.proof.user == apple.user else { throw AppleLoginError.conflict }
+            let (fresh, _) = try await backend.exchange(verification.proof, mode: .recover(uid: apple.uid),
+                                                        linking: nil, http: http)
+            auth = fresh
+            // Do not revoke the Apple grant for a login shared by the legacy meetup app.
+            let request = deletionRequest(token: auth.token, checking: true)
+            let (data, status) = try await http.send(request)
+            if status == 409 { throw DiaryServiceError.sharedAccount }
+            struct Check: Decodable { let allowed: Bool }
+            guard status == 200, (try? JSONDecoder().decode(Check.self, from: data))?.allowed == true else {
+                throw DiaryServiceError.unavailable
+            }
+            // Apple TN3194 requires completing deletion even if revocation isn't available.
+            do { try await backend.revokeApple(code: verification.code, identity: fresh, http: http) }
+            catch { manualRevocation = true }
+        } else {
+            guard account.appleUser == nil, verification == nil else { throw AppleLoginError.conflict }
+            if let session, session.expires.timeIntervalSinceNow > 60 {
+                auth = session
+            } else {
+                auth = try await backend.signIn(credentials: credentials, http: http, expectedUID: account.uid)
+            }
+        }
+        guard auth.uid == account.uid else { throw AppleLoginError.conflict }
+        // A lost reply can leave no Firebase account to sign into. Save the exact
+        // request in the device-only Keychain before the destructive call.
+        guard let current = try await credentials.load() else { throw DiaryServiceError.authentication }
+        let pending = DiaryDeletionReceipt(uid: auth.uid, manualRevocation: manualRevocation,
+                                           pending: .init(token: auth.token, previous: current))
+        try await credentials.save(pending.encoded())
+        generation &+= 1
+        session = nil
+        return try await sendDeletion(pending)
+    }
+
+    private func deletionRequest(token: String, checking: Bool) -> URLRequest {
+        let endpoint = backend.endpoint.deletingLastPathComponent().appendingPathComponent("deleteDiaryAccount")
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 550)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = checking ? Data(#"{"action":"checkDeletion"}"#.utf8) : Data(#"{"action":"deleteAccount"}"#.utf8)
+        return request
+    }
+
+    private func sendDeletion(_ saved: DiaryDeletionReceipt) async throws -> DiaryDeletionReceipt {
+        guard let pending = saved.pending else { return saved }
+        let request = deletionRequest(token: pending.token, checking: false)
+        struct Reply: Decodable { let deleted: Bool }
+        // A response may be lost after Firebase Authentication has already been deleted.
+        // Replay only the original authenticated request, never refresh into another user.
+        for attempt in 0...1 {
+            let response: (Data, Int)
+            do { response = try await http.send(request) }
+            catch let error as URLError where attempt == 0 && [.timedOut, .networkConnectionLost].contains(error.code) {
+                continue
+            }
+            let (data, status) = response
+            if (400..<500).contains(status) {
+                // A rejected request needs a fresh login or operator assistance.
+                try await credentials.save(pending.previous)
+                if status == 409 { throw DiaryServiceError.sharedAccount }
+                throw DiaryServiceError.authentication
+            }
+            if status >= 500 && attempt == 0 { continue }
+            guard status == 200 else { throw DiaryServiceError.unavailable }
+            guard (try? JSONDecoder().decode(Reply.self, from: data))?.deleted == true else {
+                throw DiaryServiceError.invalidResponse
+            }
+            let receipt = DiaryDeletionReceipt(uid: saved.uid, manualRevocation: saved.manualRevocation)
+            try await credentials.save(receipt.encoded())
+            return receipt
+        }
+        throw DiaryServiceError.unavailable
+    }
+
+    func forgetDeletedAccount(_ receipt: DiaryDeletionReceipt) async throws {
+        guard !changingAccount, signingIn == nil else { throw AppleLoginError.busy }
+        changingAccount = true
+        defer { changingAccount = false }
+        guard receipt.pending == nil, try DiaryDeletionReceipt.read(await credentials.load()) == receipt else { throw AppleLoginError.conflict }
+        try await credentials.remove()
+        generation &+= 1
+        session = nil
+    }
+
     func profileName(uid: String) async throws -> String? {
         try await profile(uid: uid, setting: nil)
     }
@@ -429,7 +551,7 @@ actor FirebaseDiaryService: DiaryAvatarService, DiaryAlbumService {
 
     private struct Failure: Decodable { let error: String }
 
-    private func send<Response: Decodable>(_ body: Request, expectedUID: String? = nil) async throws -> Response {
+    func send<Response: Decodable, Body: Encodable>(_ body: Body, expectedUID: String? = nil) async throws -> Response {
         var request = URLRequest(url: backend.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -458,8 +580,9 @@ actor FirebaseDiaryService: DiaryAvatarService, DiaryAlbumService {
             case 403: throw DiaryServiceError.forbidden
             case 409: throw DiaryServiceError.conflict
             case 410:
-                if let failure = try? JSONDecoder().decode(Failure.self, from: data), failure.error == "album-deleted" {
-                    throw DiaryServiceError.albumDeleted
+                if let failure = try? JSONDecoder().decode(Failure.self, from: data) {
+                    if failure.error == "blocked" { throw DiaryServiceError.blocked }
+                    if failure.error == "album-deleted" { throw DiaryServiceError.albumDeleted }
                 }
                 throw DiaryServiceError.invalidInvite
             case 413, 429: throw DiaryServiceError.limit

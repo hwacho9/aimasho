@@ -6,7 +6,13 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/meetups/$(meetupId)/participants/$(request.auth.uid));
     }
     match /users/{uid} {
-      allow read, create, update: if signedIn() && request.auth.uid == uid;
+      // The restore list is written directly by the app. Prevent even an
+      // unexpired ID token from recreating it after deletion has started.
+      function accountActive() {
+        let key = hashing.sha256(uid).toHexString().lower();
+        return !exists(/databases/$(database)/documents/sharedDiaryDeletions/$(key));
+      }
+      allow read, create, update: if signedIn() && request.auth.uid == uid && accountActive();
       allow delete: if false;
     }
 

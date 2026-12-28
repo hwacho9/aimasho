@@ -3,6 +3,7 @@ import { connect } from "node:http2";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { hash, type StoredAlbum } from "./domain.js";
+import { visibleRecipients } from "./moderation.js";
 import { activityForPhoto, activityPayload, canReceiveActivity, type DiaryActivity, type DiaryDevice } from "./activity.js";
 
 type Key = { keyID: string; teamID: string; privateKey: string };
@@ -83,7 +84,7 @@ export const sendDiaryActivity = onDocumentCreated({
     if (data.lease && data.lease > seconds()) throw new Error("Diary push in progress");
     const book = (await tx.get(db.collection("sharedDiaries").doc(data.diaryID))).data() as StoredAlbum | undefined;
     if (!book || "deleted" in book) { tx.delete(ref); return; }
-    const owners = book.members.map(m => hash(m.uid)).filter(id => data.recipients.includes(id));
+    const owners = await visibleRecipients(tx, book, book.members.map(m => hash(m.uid)).filter(id => data.recipients.includes(id)));
     if (!owners.length) { tx.delete(ref); return; }
     // The referenced photo may have moved or disappeared while the job was waiting.
     const alert = data.kind === "photo" ? activityForPhoto(book, data.photoID, owners) : data;

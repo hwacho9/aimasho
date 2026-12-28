@@ -245,6 +245,18 @@ struct LibraryEditor: View {
             }
             .buttonStyle(.plain).disabled(hasUnsavedChanges)
             .accessibilityIdentifier("editor.inviteFriend")
+            if let book, let shared = store.book(book.id)?.sharing, shared.base.members.count > 1 {
+                NavigationLink {
+                    DiaryModerationView(store: store, lang: lang, bookID: book.id)
+                } label: {
+                    Label(lang("참여자 신고 및 차단", "メンバーの通報とブロック", "Report or block a member"),
+                          systemImage: "person.crop.circle.badge.minus")
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("album.moderation")
+            }
             if let book, book.sharing == nil, !friends.isEmpty {
                 DisclosureGroup(lang("사진첩 분류", "アルバムの整理", "Organize by friend")) {
                     Text(lang("사진첩에만 표시되고 초대는 전송되지 않아요.",
