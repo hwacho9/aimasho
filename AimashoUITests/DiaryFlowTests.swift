@@ -1288,6 +1288,37 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testMovePhotoToDifferentDayKeepsSameHourPagesSeparate() {
+        let app = launch()
+        tap("home.import", in: app)
+        tap("photo.sample.crossing", in: app)
+        tap("photo.sample.window", in: app)
+        tap("photo.add", in: app)
+        tap("diary.photo.10:22", in: app)
+        let picker = app.datePickers["photo.day"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        let today = Calendar.current.component(.day, from: .now)
+        let delta = today == 1 ? 1 : -1
+        let target = today + delta
+        picker.buttons.firstMatch.tap()
+        let day = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label == %@",
+                                                  "\(target)일", "\(target)日", "\(target)")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        if day.exists && day.isHittable { app.navigationBars.firstMatch.tap() }
+        tap("photo.retime", in: app)
+        let moved = app.buttons["diary.hour.\(10 + 24 * delta)"]
+        XCTAssertTrue(moved.waitForExistence(timeout: 5))
+        XCTAssertTrue(moved.isSelected)
+        XCTAssertTrue(app.buttons["diary.photo.10:22"].exists)
+        XCTAssertFalse(app.buttons["diary.photo.10:18"].exists)
+        snapshot("diaryroll-separate-days", in: app)
+        tap("diary.hour.10", in: app)
+        XCTAssertTrue(app.buttons["diary.photo.10:18"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["diary.photo.10:22"].exists)
+    }
+
+    @MainActor
     func testAlbumDateChangeUpdatesCoverAndKeepsPhotoMinute() {
         let app = launch()
         tap("home.import", in: app)

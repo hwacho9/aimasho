@@ -59,6 +59,9 @@ struct SharedPhoto: Identifiable, Codable, Equatable, Sendable {
     var minute: Int
     var uid: String
     var place: String?
+    var dayOffset: Int?
+
+    var hourKey: Int { DiaryTimeline.hour(dayOffset: dayOffset, minute: minute) }
 }
 
 struct SharedScene: Codable, Equatable, Sendable {
@@ -68,6 +71,9 @@ struct SharedScene: Codable, Equatable, Sendable {
     var stickers: [DiarySticker]
     var photoOrder: [UUID]?
     var pagePlaces: [Int: String]?
+    var dayOffset: Int?
+
+    var hourKey: Int { DiaryTimeline.hour(dayOffset: dayOffset, minute: hour * 60) }
 }
 
 struct SharedNote: Identifiable, Codable, Equatable, Sendable {
@@ -122,6 +128,9 @@ struct DiaryActivityItem: Identifiable, Equatable, Codable, Sendable {
     var expiresAt: Int?
     var photoID: UUID?
     var photoCount: Int?
+    var dayOffset: Int?
+
+    var hourKey: Int? { hour.map { DiaryTimeline.hour(dayOffset: dayOffset, minute: $0 * 60) } }
 }
 
 protocol DiaryActivityService: DiaryService {
@@ -152,9 +161,9 @@ protocol DiaryService: Sendable {
     func join(token: String, name: String) async throws -> SharedSnapshot
     func read(id: UUID, revision: Int?) async throws -> SharedSnapshot
     func image(id: UUID, photoID: UUID) async throws -> Data
-    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String?) async throws -> SharedSnapshot
+    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String?, dayOffset: Int?) async throws -> SharedSnapshot
     func remove(id: UUID, photoID: UUID) async throws -> SharedSnapshot
-    func retime(id: UUID, photoID: UUID, minute: Int, place: String?) async throws -> SharedSnapshot
+    func retime(id: UUID, photoID: UUID, minute: Int, place: String?, dayOffset: Int?) async throws -> SharedSnapshot
     func edit(id: UUID, revision: Int, scene: SharedScene) async throws -> SharedSnapshot
 }
 
@@ -408,6 +417,7 @@ actor FirebaseDiaryService: DiaryAvatarService, DiaryAlbumService {
         var revision: Int?
         var photoID: UUID?
         var minute: Int?
+        var dayOffset: Int?
         var jpeg: Data?
         var scene: SharedScene?
         var friends: [DiaryRecipient]?
@@ -423,6 +433,7 @@ actor FirebaseDiaryService: DiaryAvatarService, DiaryAlbumService {
         var request = URLRequest(url: backend.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "X-Diary-Multi-Day")
         request.httpBody = try JSONEncoder().encode(body)
         var rejected: String?
         let started = generation
@@ -530,16 +541,20 @@ actor FirebaseDiaryService: DiaryAvatarService, DiaryAlbumService {
         return result.jpeg
     }
 
-    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String? = nil) async throws -> SharedSnapshot {
-        try await send(Request(action: "add", id: id, place: place, photoID: photoID, minute: minute, jpeg: jpeg))
+    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String? = nil,
+             dayOffset: Int? = nil) async throws -> SharedSnapshot {
+        try await send(Request(action: "add", id: id, place: place, photoID: photoID, minute: minute,
+                               dayOffset: dayOffset, jpeg: jpeg))
     }
 
     func remove(id: UUID, photoID: UUID) async throws -> SharedSnapshot {
         try await send(Request(action: "remove", id: id, photoID: photoID))
     }
 
-    func retime(id: UUID, photoID: UUID, minute: Int, place: String? = nil) async throws -> SharedSnapshot {
-        try await send(Request(action: "retime", id: id, place: place, photoID: photoID, minute: minute))
+    func retime(id: UUID, photoID: UUID, minute: Int, place: String? = nil,
+                dayOffset: Int? = nil) async throws -> SharedSnapshot {
+        try await send(Request(action: "retime", id: id, place: place, photoID: photoID, minute: minute,
+                               dayOffset: dayOffset))
     }
 
     func edit(id: UUID, revision: Int, scene: SharedScene) async throws -> SharedSnapshot {
@@ -553,6 +568,7 @@ extension FirebaseDiaryService: DiaryActivityService {
         let result: Reply = try await send(Request(action: "activity"), expectedUID: uid)
         guard result.items.count <= 50, Set(result.items.map(\.id)).count == result.items.count, result.items.allSatisfy({
             (1...512).contains($0.id.utf8.count) && (0..<24).contains($0.hour ?? 0) &&
+                DiaryTimeline.isValid(dayOffset: $0.dayOffset) && ($0.dayOffset == nil || $0.hour != nil) &&
                 (0..<50).contains($0.page ?? 0) && (0...253_402_300_799).contains($0.createdAt) &&
                 ($0.kind != .photo || ($0.photoID != nil && $0.personUID != nil && $0.hour != nil &&
                     (1...200).contains($0.photoCount ?? 1))) &&

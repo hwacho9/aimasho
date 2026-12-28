@@ -357,7 +357,7 @@ struct DiaryActivityView: View {
                 return
             }
             feed.markRead(item)
-            open(item.diaryID, item.hour, item.page)
+            open(item.diaryID, item.hourKey, item.page)
         } catch {
             guard !Task.isCancelled, uid == owner else { return }
             DiaryAnalytics.shared.action(.activityOpenFailed)

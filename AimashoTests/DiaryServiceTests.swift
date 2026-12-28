@@ -622,6 +622,7 @@ final class DiaryServiceTests: XCTestCase {
         let bodies = try requests.map { request in
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer first")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Diary-Multi-Day"), "1")
             return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         }
         XCTAssertEqual(bodies.map { $0["action"] as? String },
@@ -635,11 +636,35 @@ final class DiaryServiceTests: XCTestCase {
         XCTAssertEqual(bodies[4]["photoID"] as? String, photo.uuidString)
         XCTAssertEqual(bodies[4]["jpeg"] as? String, "AQID")
         XCTAssertNil(bodies[4]["place"])
+        XCTAssertNil(bodies[4]["dayOffset"])
         XCTAssertEqual(bodies[5]["minute"] as? Int, 759)
         XCTAssertNil(bodies[5]["place"])
+        XCTAssertNil(bodies[5]["dayOffset"])
         XCTAssertEqual((bodies[6]["scene"] as? [String: Any])?["hour"] as? Int, 12)
         XCTAssertEqual(bodies[7]["id"] as? String, id.uuidString)
         XCTAssertEqual(Set(bodies[8].keys), ["action", "id", "photoID"])
+    }
+
+    func testPhotoDayOffsetWireFormatPreservesWallClockAndExplicitReset() async throws {
+        let id = UUID(), photo = UUID()
+        let reply = #"{"id":"\#(id)","title":"Trip","date":1770000000,"dayZone":"Asia/Tokyo","owner":"u1","revision":2,"members":[{"uid":"u1","name":"Alex"}],"photos":[{"id":"\#(photo)","minute":32,"uid":"u1","dayOffset":1}],"scenes":[{"hour":0,"dayOffset":1,"title":"Night","notes":[],"stickers":[]}]}"#
+        let http = ScriptedDiaryHTTP([signup] + Array(repeating: (200, reply), count: 3))
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let received = try await service.add(id: id, photoID: photo, minute: 32, jpeg: Data([1]), dayOffset: 1)
+        XCTAssertEqual(received.photos.first?.hourKey, 24)
+        let scene = try XCTUnwrap(received.scenes.first)
+        XCTAssertEqual(scene.hourKey, 24)
+        _ = try await service.edit(id: id, revision: 2, scene: scene)
+        _ = try await service.retime(id: id, photoID: photo, minute: 32, dayOffset: 0)
+        let requests = await http.requests.filter { $0.url == backend.endpoint }
+        let bodies = try requests.map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any])
+        }
+        XCTAssertEqual(bodies.compactMap { $0["minute"] as? Int }, [32, 32])
+        XCTAssertEqual(bodies.compactMap { $0["dayOffset"] as? Int }, [1, 0])
+        let edited = try XCTUnwrap(bodies.compactMap { $0["scene"] as? [String: Any] }.first)
+        XCTAssertEqual(edited["hour"] as? Int, 0)
+        XCTAssertEqual(edited["dayOffset"] as? Int, 1)
     }
 
     func testPhotoAndPagePlaceWireFormatDistinguishesClearingFromOmission() async throws {

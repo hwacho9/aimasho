@@ -1,5 +1,53 @@
 import Foundation
 
+/// Represent a camera's local calendar day as midnight UTC, independent of travel
+/// and daylight saving. The original fields remain wall-clock minutes and hours.
+enum DiaryTimeline {
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    static func day(of date: Date, in zone: TimeZone = .current) -> Date {
+        var local = utc
+        local.timeZone = zone
+        let stamp = local.dateComponents([.year, .month, .day], from: date)
+        return utc.date(from: stamp) ?? utc.startOfDay(for: date)
+    }
+
+    static func day(year: Int, month: Int, day: Int) -> Date? {
+        let parts = DateComponents(year: year, month: month, day: day)
+        guard (1...9999).contains(year), (1...12).contains(month), (1...31).contains(day),
+              parts.isValidDate(in: utc) else { return nil }
+        return utc.date(from: parts)
+    }
+
+    static func adding(days: Int, to day: Date) -> Date {
+        utc.date(byAdding: .day, value: days, to: day) ?? day
+    }
+
+    static func days(from start: Date, to end: Date) -> Int {
+        utc.dateComponents([.day], from: utc.startOfDay(for: start), to: utc.startOfDay(for: end)).day ?? 0
+    }
+
+    static func isValid(dayOffset: Int?) -> Bool {
+        (-3_652_058...3_652_058).contains(dayOffset ?? 0)
+    }
+
+    // Existing hour keys 0...23 belong to the diary's start date. Floor division
+    // keeps 23:59 on the previous day in slot -1, not on the start date.
+    static func hour(dayOffset: Int?, minute: Int) -> Int {
+        (dayOffset ?? 0) * 24 + minute / 60
+    }
+
+    static func clockHour(_ hour: Int) -> Int { (hour % 24 + 24) % 24 }
+
+    static func dayOffset(for hour: Int) -> Int {
+        hour / 24 - (hour % 24 < 0 ? 1 : 0)
+    }
+}
+
 /// Only the place name selected by the author belongs to the diary.
 enum DiaryPlace {
     static let limit = 80
@@ -23,7 +71,10 @@ struct DiaryPhoto: Identifiable, Equatable, Codable {
     let person: Int
     var isPick = false
     var place: String?
+    var dayOffset: Int?
 
+    var hourKey: Int { DiaryTimeline.hour(dayOffset: dayOffset, minute: minute) }
+    var timelineMinute: Int { (dayOffset ?? 0) * 1440 + minute }
     var time: String { String(format: "%02d:%02d", minute / 60, minute % 60) }
 }
 
@@ -146,14 +197,24 @@ struct DiaryBook: Equatable, Identifiable, Codable {
         return calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
     }
 
+    var startDay: Date {
+        DiaryTimeline.day(of: date, in: dayZone.flatMap(TimeZone.init(identifier:)) ?? .current)
+    }
+
+    func day(for hour: Int) -> Date {
+        DiaryTimeline.adding(days: DiaryTimeline.dayOffset(for: hour), to: startDay)
+    }
+
+    var hasOtherDays: Bool { hours.contains { !(0..<24).contains($0) } }
+
     var hours: [Int] {
         let written = scenes.compactMap { key, scene in scene.isEmpty ? nil : key }
-        let all = Set(photos.map { $0.minute / 60 } + written)
+        let all = Set(photos.map(\.hourKey) + written)
         return all.isEmpty ? [startMinute / 60] : all.sorted()
     }
 
     func scene(at hour: Int) -> DiaryScene { scenes[hour] ?? DiaryScene() }
-    func pictures(at hour: Int) -> [DiaryPhoto] { photos.filter { $0.minute / 60 == hour } }
+    func pictures(at hour: Int) -> [DiaryPhoto] { photos.filter { $0.hourKey == hour } }
 
     // Keep the timeline chronological. A manually arranged hour shows new photos
     // after the arranged slots, even if the camera timestamp is earlier.
@@ -167,7 +228,7 @@ struct DiaryBook: Equatable, Identifiable, Codable {
 
     @discardableResult
     mutating func swapPhotos(_ first: UUID, _ second: UUID, at hour: Int, page: Int) -> Bool {
-        guard first != second, (0..<24).contains(hour) else { return false }
+        guard first != second else { return false }
         var order = arrangedPictures(at: hour).map(\.id)
         guard let a = order.firstIndex(of: first), let b = order.firstIndex(of: second),
               a / Self.photosPerPage == page, b / Self.photosPerPage == page else { return false }
@@ -189,10 +250,11 @@ struct DiaryBook: Equatable, Identifiable, Codable {
     mutating func add(_ batch: [DiaryPhoto]) {
         var existing = Set(photos.map(\.id))
         for photo in batch where people.contains(photo.person) && (0..<1440).contains(photo.minute) {
-            guard sharing == nil || photo.person == 0, existing.insert(photo.id).inserted else { continue }
+            guard DiaryTimeline.isValid(dayOffset: photo.dayOffset),
+                  sharing == nil || photo.person == 0, existing.insert(photo.id).inserted else { continue }
             photos.append(photo)
         }
-        photos.sort { $0.minute < $1.minute }
+        photos.sort { $0.timelineMinute < $1.timelineMinute }
     }
 
     mutating func pick(_ id: UUID) {
@@ -200,13 +262,16 @@ struct DiaryBook: Equatable, Identifiable, Codable {
         photos[i].isPick.toggle()
     }
 
-    mutating func retime(_ id: UUID, minute: Int) {
-        guard (0..<1440).contains(minute), let i = photos.firstIndex(where: { $0.id == id }) else { return }
+    mutating func retime(_ id: UUID, minute: Int, dayOffset: Int? = nil) {
+        guard (0..<1440).contains(minute), DiaryTimeline.isValid(dayOffset: dayOffset),
+              let i = photos.firstIndex(where: { $0.id == id }) else { return }
         guard canEditPhoto(photos[i]) else { return }
-        let previousHour = photos[i].minute / 60
+        let previousHour = photos[i].hourKey
         photos[i].minute = minute
-        photos.sort { $0.minute < $1.minute }
-        if previousHour != minute / 60 { pruneLayout(at: previousHour) }
+        if let dayOffset { photos[i].dayOffset = dayOffset == 0 ? nil : dayOffset }
+        let nextHour = photos[i].hourKey
+        photos.sort { $0.timelineMinute < $1.timelineMinute }
+        if previousHour != nextHour { pruneLayout(at: previousHour) }
     }
 
     static let photosPerPage = 4
@@ -235,7 +300,7 @@ struct DiaryBook: Equatable, Identifiable, Codable {
 
     @discardableResult
     mutating func setPagePlace(_ value: String?, at hour: Int, page: Int) -> Bool {
-        guard (0..<24).contains(hour), hours.contains(hour), (0..<pageCount(at: hour)).contains(page),
+        guard hours.contains(hour), (0..<pageCount(at: hour)).contains(page),
               DiaryPlace.isValid(value) else { return false }
         edit(hour) { scene in
             var places = scene.pagePlaces ?? [:]
@@ -261,7 +326,7 @@ struct DiaryBook: Equatable, Identifiable, Codable {
         let photos = arrangedPictures(at: hour)
         let scene = scene(at: hour)
         let lastPage = Self.pageCount(photoCount: photos.count) - 1
-        guard (0..<24).contains(hour), (0...lastPage).contains(page),
+        guard (0...lastPage).contains(page),
               !photos.isEmpty || !scene.isEmpty else { return nil }
         let target = DiaryPageRemoval(bookID: id, hour: hour, page: page, userID: sharing?.userID,
                                       hourPhotos: photos, scene: scene, lastPage: lastPage)
@@ -305,7 +370,7 @@ struct DiaryBook: Equatable, Identifiable, Codable {
 
     func spread(for id: UUID) -> (hour: Int, pair: Int)? {
         guard let photo = photos.first(where: { $0.id == id }) else { return nil }
-        let hour = photo.minute / 60
+        let hour = photo.hourKey
         guard let index = arrangedPictures(at: hour).firstIndex(where: { $0.id == id }) else { return nil }
         return (hour, index / Self.photosPerPage)
     }
@@ -318,12 +383,16 @@ struct DiaryBook: Equatable, Identifiable, Codable {
             pendingPhotoRemovals = (pendingPhotoRemovals ?? []).union([id])
         }
         let removed = photos.remove(at: i)
-        pruneLayout(at: removed.minute / 60)
+        pruneLayout(at: removed.hourKey)
         return removed
     }
 
-    mutating func edit(_ hour: Int, _ change: (inout DiaryScene) -> Void) {
-        guard (0..<24).contains(hour) else { return }
+    mutating func edit(_ hour: Int, restoring: Bool = false, _ change: (inout DiaryScene) -> Void) {
+        // Imported photos establish extra days. A restored scene can be the
+        // last thing left on a day after its author removed the final photo.
+        guard DiaryTimeline.isValid(dayOffset: DiaryTimeline.dayOffset(for: hour)),
+              restoring || (0..<24).contains(hour) || scenes[hour] != nil || photos.contains(where: { $0.hourKey == hour })
+        else { return }
         var updated = scene(at: hour)
         change(&updated)
         if updated.pagePlaces?.isEmpty == true { updated.pagePlaces = nil }

@@ -2,11 +2,13 @@ import SwiftUI
 
 struct CaptureLabel: View {
     let lang: Language
+    var inDiary = false
     var body: some View {
         #if os(iOS)
         Label(lang("지금 찍기", "今撮る", "Take photo"), systemImage: "camera.fill")
         #else
-        Label(lang("오늘 기록", "今日の記録", "Add to today"), systemImage: "photo.badge.plus")
+        Label(inDiary ? lang("사진 추가", "写真を追加", "Add photos") : lang("오늘 기록", "今日の記録", "Add to today"),
+              systemImage: "photo.badge.plus")
         #endif
     }
 }
@@ -39,6 +41,14 @@ struct BookView: View {
     }
 
     private var position: Int { book.hours.firstIndex(of: hour) ?? 0 }
+
+    private var captureHint: String {
+        if book.isSample { return lang("오늘 일기에 바로 추가", "今日の日記に追加", "Add to today’s diary") }
+        if book.sharing != nil {
+            return lang("이 일기의 참여자 모두에게 공유", "この日記の参加者全員に共有", "Share with everyone in this diary")
+        }
+        return lang("지금 열린 일기에 추가", "開いている日記に追加", "Add to this diary")
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -186,15 +196,14 @@ struct BookView: View {
             Spacer(minLength: 1)
             Button { action(.capture) } label: {
                 ViewThatFits(in: .horizontal) {
-                    CaptureLabel(lang: lang).fixedSize().padding(.horizontal, compact ? 9 : 13)
-                    CaptureLabel(lang: lang).labelStyle(.iconOnly).frame(width: 44)
+                    CaptureLabel(lang: lang, inDiary: !book.isSample).fixedSize().padding(.horizontal, compact ? 9 : 13)
+                    CaptureLabel(lang: lang, inDiary: !book.isSample).labelStyle(.iconOnly).frame(width: 44)
                 }
                 .frame(height: 39)
                 .foregroundStyle(.white).background(Theme.coral, in: Capsule())
                 .frame(minHeight: 44)
             }
-            .accessibilityHint(book.sharing == nil ? lang("오늘 일기에 바로 추가", "今日の日記に追加", "Add to today’s diary")
-                               : lang("이 일기의 참여자 모두에게 공유", "この日記の参加者全員に共有", "Share with everyone in this diary"))
+            .accessibilityHint(captureHint)
             .accessibilityIdentifier("diary.capture")
             if !book.isSample {
                 Button { action(.albumSettings) } label: {
@@ -225,12 +234,13 @@ struct BookView: View {
                             .font(.caption2.bold()).foregroundStyle(.white)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(book.paperStyle.binding, in: Capsule())
-                    } else if Calendar.current.isDateInToday(book.calendarDate()) {
+                    } else if book.day(for: hour) == DiaryTimeline.day(of: .now) {
                         Text(lang("오늘", "今日", "Today")).font(.caption.bold()).foregroundStyle(Theme.coral)
                     }
-                    Text(book.dateStamp(lang))
+                    Text(verbatim: book.pageDayStamp(at: hour, lang: lang))
                         .font(.system(size: wide ? 15 : 12, weight: .bold, design: .monospaced))
                         .tracking(0.6).foregroundStyle(book.paperStyle.binding)
+                        .accessibilityIdentifier("diary.page.day")
                 }
                 .lineLimit(1).minimumScaleFactor(0.8)
                 Text(book.title)

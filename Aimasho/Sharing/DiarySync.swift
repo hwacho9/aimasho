@@ -397,14 +397,17 @@ extension DiaryStore {
         case .add(let photo):
             let bytes = try await Task.detached(priority: .utility) { try PhotoFiles.uploadJPEG(photo.source) }.value
             guard self.book(id)?.photos.contains(where: { $0.id == photo.id }) == true else { return }
-            state = try await service.add(id: id, photoID: photo.id, minute: photo.minute, jpeg: bytes, place: photo.place)
+            state = try await service.add(id: id, photoID: photo.id, minute: photo.minute, jpeg: bytes,
+                                          place: photo.place, dayOffset: photo.dayOffset)
         case .remove(let photoID):
             state = try await service.remove(id: id, photoID: photoID)
-        case .retime(let photoID, let minute, let place):
+        case .retime(let photoID, let minute, let place, let dayOffset):
             try recordSubmission(id: id) {
-                $0.submittedRetime = SharedPhoto(id: photoID, minute: minute, uid: shared.userID, place: place)
+                $0.submittedRetime = SharedPhoto(id: photoID, minute: minute, uid: shared.userID, place: place,
+                                                  dayOffset: dayOffset)
             }
-            state = try await service.retime(id: id, photoID: photoID, minute: minute, place: place)
+            state = try await service.retime(id: id, photoID: photoID, minute: minute, place: place,
+                                             dayOffset: dayOffset)
         case .edit(let scene):
             try recordSubmission(id: id) { $0.submittedScene = scene }
             do {

@@ -457,6 +457,56 @@ final class SharedFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testFirebaseEmulatorKeepsTwoMidnightsSeparateAcrossClientsAndRelaunch() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AIMASHO_EMULATOR_HOST"] == "127.0.0.1")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = try client(in: root.appendingPathComponent("owner.json"), service: FirebaseDiaryService.forTestingEmulator())
+        let peer = try client(in: root.appendingPathComponent("peer.json"), service: FirebaseDiaryService.forTestingEmulator())
+        defer {
+            for book in owner.archive.books + peer.archive.books {
+                book.photos.forEach { PhotoFiles.remove($0.source) }
+            }
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 28)))
+        let id = try await owner.createShared(title: "Trip", date: start, name: "Me")
+        let invite = try await owner.inviteShared(id: id)
+        _ = try await peer.joinShared(token: invite.token, name: "Aoi")
+        let photo = try PhotoFiles.prepare(Data(contentsOf: XCTUnwrap(Resources.url("soda", "jpg"))))
+        for (day, minute) in [(28, 57), (28, 58), (29, 32)] {
+            let time = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: day,
+                                                                         hour: 0, minute: minute)))
+            let position = await owner.capture(photo, at: time, lang: .ko, bookID: id)
+            XCTAssertEqual(position?.hour, day == 28 ? 0 : 24)
+            try await owner.syncOnce(id: id)
+        }
+        XCTAssertTrue(owner.update { book in
+            book.edit(0) { $0.title = "First night" }
+            book.edit(24) { $0.title = "Second night" }
+        })
+        try await owner.syncOnce(id: id)
+        try await owner.syncOnce(id: id)
+        try await peer.syncOnce(id: id)
+        peer.reload()
+        let received = try XCTUnwrap(peer.book(id))
+        XCTAssertEqual(received.hours, [0, 24])
+        XCTAssertEqual(received.pictures(at: 0).map(\.time), ["00:57", "00:58"])
+        XCTAssertEqual(received.pictures(at: 24).map(\.time), ["00:32"])
+        XCTAssertEqual(received.scene(at: 0).title, "First night")
+        XCTAssertEqual(received.scene(at: 24).title, "Second night")
+        XCTAssertFalse(received.hasPendingEdits)
+
+        let latest = try XCTUnwrap(received.pictures(at: 24).first)
+        XCTAssertTrue(owner.update { $0.retime(latest.id, minute: 32, dayOffset: 0) })
+        try await owner.syncOnce(id: id)
+        try await peer.syncOnce(id: id)
+        XCTAssertEqual(peer.book(id)?.pictures(at: 0).map(\.time), ["00:32", "00:57", "00:58"])
+        XCTAssertEqual(peer.book(id)?.scene(at: 24).title, "Second night")
+        XCTAssertTrue(peer.book(id)?.pictures(at: 24).isEmpty == true)
+    }
+
+    @MainActor
     func testFirebaseEmulatorRoundTrip() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["AIMASHO_EMULATOR_HOST"] == "127.0.0.1",
                           "Start the local Firebase emulators and set AIMASHO_EMULATOR_HOST=127.0.0.1")
@@ -715,7 +765,7 @@ final class SharedFlowTests: XCTestCase {
         let file = try XCTUnwrap(Resources.url(resource, "jpg"))
         let photo = try PhotoFiles.prepare(Data(contentsOf: file))
         let time = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: minute, second: 0, of: .now))
-        let spread = await store.capture(photo, at: time, lang: .ko, sharedID: id)
+        let spread = await store.capture(photo, at: time, lang: .ko, bookID: id)
         XCTAssertEqual(spread?.hour, 12)
     }
 }
@@ -734,9 +784,9 @@ final class SharedFlowTests: XCTestCase {
         change(&state)
         // Firebase drops layout references when a photo leaves its hour.
         for i in state.scenes.indices {
-            let hour = state.scenes[i].hour
+            let hour = state.scenes[i].hourKey
             guard let order = state.scenes[i].photoOrder else { continue }
-            let ids = Set(state.photos.filter { $0.minute / 60 == hour }.map(\.id))
+            let ids = Set(state.photos.filter { $0.hourKey == hour }.map(\.id))
             let kept = order.filter(ids.contains)
             state.scenes[i].photoOrder = kept.count >= 2 ? kept : nil
         }
@@ -799,9 +849,11 @@ final class SharedFlowTests: XCTestCase {
         return jpeg
     }
 
-    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String?) async throws -> SharedSnapshot {
+    func add(id: UUID, photoID: UUID, minute: Int, jpeg: Data, place: String?, dayOffset: Int?) async throws -> SharedSnapshot {
         server.images[photoID] = jpeg
-        return try server.update(id) { $0.photos.append(SharedPhoto(id: photoID, minute: minute, uid: uid, place: place)) }
+        return try server.update(id) {
+            $0.photos.append(SharedPhoto(id: photoID, minute: minute, uid: uid, place: place, dayOffset: dayOffset))
+        }
     }
 
     func remove(id: UUID, photoID: UUID) async throws -> SharedSnapshot {
@@ -809,10 +861,11 @@ final class SharedFlowTests: XCTestCase {
         return try server.update(id) { $0.photos.removeAll { $0.id == photoID } }
     }
 
-    func retime(id: UUID, photoID: UUID, minute: Int, place: String?) async throws -> SharedSnapshot {
+    func retime(id: UUID, photoID: UUID, minute: Int, place: String?, dayOffset: Int?) async throws -> SharedSnapshot {
         return try server.update(id) { book in
             if let index = book.photos.firstIndex(where: { $0.id == photoID && $0.uid == uid }) {
                 book.photos[index].minute = minute
+                if let dayOffset { book.photos[index].dayOffset = dayOffset == 0 ? nil : dayOffset }
                 if let place { book.photos[index].place = DiaryPlace.normalized(place) }
             }
         }
@@ -825,9 +878,9 @@ final class SharedFlowTests: XCTestCase {
         }
         return try server.update(id) { book in
             var updated = scene
-            if updated.pagePlaces == nil { updated.pagePlaces = book.scenes.first { $0.hour == scene.hour }?.pagePlaces }
+            if updated.pagePlaces == nil { updated.pagePlaces = book.scenes.first { $0.hourKey == scene.hourKey }?.pagePlaces }
             if updated.pagePlaces?.isEmpty == true { updated.pagePlaces = nil }
-            book.scenes.removeAll { $0.hour == scene.hour }
+            book.scenes.removeAll { $0.hourKey == scene.hourKey }
             book.scenes.append(updated)
         }
     }

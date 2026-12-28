@@ -96,12 +96,20 @@ iOS 26.5 시뮬레이터의 새 설치에서 사용 분석을 거절한 뒤 로�
 
 앱 본체와 dSYM의 UUID가 일치한다. Apple은 FirebaseAnalytics와 GoogleAppMeasurement의 dSYM 누락 및 2027년 4월부터 적용할 iOS 27 SDK 요건을 경고했다.
 
+### 빌드 15
+
+`1.0.0 (15)`에서는 같은 일기 안에서 촬영 날짜와 시각을 함께 사용한다. 기존 사진은 시작일에 두고 사용자가 날짜를 직접 고칠 수 있게 했다. 공동 일기의 날짜 구분에는 `sharedDiary`와 `sendDiaryActivity`가 모두 필요하다. [구버전 동작](./api-contracts.md#diaryroll-photo-dates)을 확인하고 같은 계정의 기기를 모두 업데이트한다.
+
+1. 같은 일기에 첫날 00:57과 00:58, 다음 날 00:32 사진을 추가한다. 첫날에는 두 장, 다음 날에는 한 장이 표시되고 저장 직후 다음 날 페이지가 열리는지 확인한다.
+2. 사진을 열고 시각을 유지한 채 날짜만 바꾼다. 사진이 해당 날짜로 이동하고 원래 날짜의 제목, 한마디와 스티커가 남아 있는지 확인한다.
+3. 초대받은 기기에서 일기를 다시 열고 날짜별 페이지와 사진 순서를 확인한다. 알림과 리캡에서도 해당 날짜의 사진이 표시되는지 확인한다.
+
 ### 다음 빌드
 
-아래 `15`는 이후 빌드 번호의 예시다. [App Store Connect의 해당 버전](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds)에서 이미 사용한 번호보다 큰 빌드 번호를 지정한다.
+아래 `16`은 이후 빌드 번호의 예시다. [App Store Connect의 해당 버전](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds)에서 이미 사용한 번호보다 큰 빌드 번호를 지정한다.
 
 ```bash
-bash scripts/testflight.sh upload-external 15
+bash scripts/testflight.sh upload-external 16
 ```
 
 이 명령은 매번 새 Release 아카이브를 만든다. 앱 서명, Apple 로그인 권한, Associated Domains, 팀, 앱 연결 파일의 App ID, 번들 ID, 버전, Firebase 키를 검사한 뒤 선택한 방식으로 업로드한다. 빌드 번호는 이 실행에만 적용하며 Xcode의 자동 번호 변경을 끈다. 아카이브는 `build/TestFlight/` 아래 실행별 폴더에 보관한다.
@@ -109,9 +117,9 @@ bash scripts/testflight.sh upload-external 15
 | 확인 범위 | 실행 명령 |
 | --- | --- |
 | 로컬 설정과 권한 파일만 확인 | `bash scripts/testflight.sh check` 또는 `bash scripts/testflight.sh` |
-| 기기용 서명과 아카이브 검사까지 실행 | `bash scripts/testflight.sh archive 15` |
-| 검사, 아카이브, 내부 테스트 전용 업로드 | `bash scripts/testflight.sh upload 15` |
-| 검사, 아카이브, 외부 테스트 가능 업로드 | `bash scripts/testflight.sh upload-external 15` |
+| 기기용 서명과 아카이브 검사까지 실행 | `bash scripts/testflight.sh archive 16` |
+| 검사, 아카이브, 내부 테스트 전용 업로드 | `bash scripts/testflight.sh upload 16` |
+| 검사, 아카이브, 외부 테스트 가능 업로드 | `bash scripts/testflight.sh upload-external 16` |
 
 `check`는 Apple 계정 권한과 서버의 Firebase 제공자 활성화 여부까지 확인하지 않는다. `archive`와 두 업로드 명령은 자동 서명을 위해 프로비저닝 업데이트를 허용한다. 서명에 실패하면 Xcode의 Signing & Capabilities에서 팀, App ID, Sign in with Apple 권한과 프로파일을 확인한다. 업로드 중 연결이 끊기면 같은 번호로 재시도하기 전에 App Store Connect에서 처리 상태를 확인한다.
 

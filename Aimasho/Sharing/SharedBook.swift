@@ -85,7 +85,8 @@ enum SharedEdit: Equatable {
     case add(DiaryPhoto)
     case remove(UUID)
     // A missing place preserves the server value. An empty string clears it.
-    case retime(UUID, Int, place: String? = nil)
+    // A missing offset preserves the date. Zero moves the photo back to the album day.
+    case retime(UUID, Int, place: String? = nil, dayOffset: Int? = nil)
     case edit(SharedScene)
 }
 
@@ -121,17 +122,20 @@ extension DiaryBook {
         else { throw DiaryServiceError.invalidRequest }
         guard photos.count <= 200 else { throw DiaryServiceError.limit }
         guard Set(photos.map(\.id)).count == photos.count,
-              photos.allSatisfy({ (0..<1440).contains($0.minute) && validSharedPlace($0.place) })
+              photos.allSatisfy({ (0..<1440).contains($0.minute) && DiaryTimeline.isValid(dayOffset: $0.dayOffset)
+                  && validSharedPlace($0.place) })
         else { throw DiaryServiceError.invalidRequest }
 
         let empty = SharedSnapshot(id: id, title: title, date: seconds, dayZone: zone, owner: userID, revision: 1,
                                    members: [SharedMember(uid: userID, name: name)], photos: [], scenes: [],
                                    place: DiaryPlace.normalized(place))
         var projected = empty
-        projected.photos = photos.map { SharedPhoto(id: $0.id, minute: $0.minute, uid: userID, place: $0.place) }
+        projected.photos = photos.map {
+            SharedPhoto(id: $0.id, minute: $0.minute, uid: userID, place: $0.place, dayOffset: $0.dayOffset)
+        }
         for (hour, scene) in scenes {
             guard scene.notes.count <= 32, scene.stickers.count <= 32 else { throw DiaryServiceError.limit }
-            guard (0..<24).contains(hour), validText(scene.title, 60),
+            guard DiaryTimeline.isValid(dayOffset: DiaryTimeline.dayOffset(for: hour)), validText(scene.title, 60),
                   validPagePlaces(scene.pagePlaces, count: pageCount(at: hour)),
                   Set(scene.notes.map(\.id)).count == scene.notes.count,
                   Set(scene.stickers.map(\.id)).count == scene.stickers.count,
@@ -163,7 +167,8 @@ extension DiaryBook {
         var draft = DiaryBook(title: title, date: date, people: [0], paperID: paperID, dayZone: dayZone)
         draft.photos = photos.filter { photo in
             photo.person == 0 && !shared.base.photos.contains {
-                $0.id == photo.id && $0.minute == photo.minute && $0.place == photo.place
+                $0.id == photo.id && $0.minute == photo.minute && ($0.dayOffset ?? 0) == (photo.dayOffset ?? 0)
+                    && $0.place == photo.place
             }
         }
         for (hour, scene) in scenes {
@@ -183,7 +188,7 @@ extension DiaryBook {
             if recovered.isEmpty, places.isEmpty, let first = changed.keys.min() {
                 places[0] = changed[first]
             }
-            draft.edit(hour) {
+            draft.edit(hour, restoring: true) {
                 $0 = DiaryScene(title: scene.title == base.title ? "" : scene.title, notes: notes,
                                 stickers: stickers, photoOrder: scene.photoOrder, pagePlaces: places)
                 $0.prunePhotoOrder(to: recovered)
@@ -206,9 +211,13 @@ extension DiaryBook {
             guard let old = previous[photo.id] else { return .add(photo) }
             guard old.uid == sharing.userID else { continue }
             let place = photo.place == old.place ? nil : (photo.place ?? "")
-            if old.minute != photo.minute || place != nil { return .retime(photo.id, photo.minute, place: place) }
+            let offset = photo.dayOffset ?? 0
+            let dayChanged = (old.dayOffset ?? 0) != offset
+            if old.minute != photo.minute || dayChanged || place != nil {
+                return .retime(photo.id, photo.minute, place: place, dayOffset: dayChanged ? offset : nil)
+            }
         }
-        for hour in Set(base.scenes.map(\.hour)).union(scenes.keys).sorted() {
+        for hour in Set(base.scenes.map(\.hourKey)).union(scenes.keys).sorted() {
             let old = base.scene(at: hour)
             var desired = old.applying(scene(at: hour), since: old, userID: sharing.userID)
             if desired != old {
@@ -237,7 +246,8 @@ extension DiaryBook {
               mapping[userID] == 0, Set(mapping.values).count == members.count,
               mapping.values.allSatisfy({ $0 >= 0 }),
               Set(snapshot.photos.map(\.id)).count == snapshot.photos.count,
-              Set(snapshot.scenes.map(\.hour)).count == snapshot.scenes.count else {
+              snapshot.scenes.allSatisfy({ (0..<24).contains($0.hour) && DiaryTimeline.isValid(dayOffset: $0.dayOffset) }),
+              Set(snapshot.scenes.map(\.hourKey)).count == snapshot.scenes.count else {
             throw DiaryServiceError.invalidResponse
         }
 
@@ -250,35 +260,40 @@ extension DiaryBook {
             // A retried upload keeps the first successful minute and place. Later
             // changes still need a separate metadata update.
             let stored = snapshot.photos.first { $0.id == photo.id }
-            previous?.photos.append(stored ?? SharedPhoto(id: photo.id, minute: photo.minute, uid: userID, place: photo.place))
+            previous?.photos.append(stored ?? SharedPhoto(id: photo.id, minute: photo.minute, uid: userID,
+                                                           place: photo.place, dayOffset: photo.dayOffset))
         case .remove(let id):
             previous?.photos.removeAll { $0.id == id }
             removed.remove(id)
-        case .retime(let id, let minute, let place):
+        case .retime(let id, let minute, let place, let dayOffset):
             if let index = previous?.photos.firstIndex(where: { $0.id == id }) {
                 previous?.photos[index].minute = minute
                 if let place { previous?.photos[index].place = DiaryPlace.normalized(place) }
+                if let dayOffset { previous?.photos[index].dayOffset = dayOffset }
             }
         case .edit(let scene):
-            previous?.scenes.removeAll { $0.hour == scene.hour }
+            previous?.scenes.removeAll { $0.hourKey == scene.hourKey }
             previous?.scenes.append(scene)
         case nil:
             // After a lost response, a local undo can look identical to the old baseline.
             // Use the submitted values for fields the server actually accepted.
-            if let attempted = local?.sharing?.submittedScene, var old = previous?.scene(at: attempted.hour) {
-                let remote = snapshot.scene(at: attempted.hour)
+            if let attempted = local?.sharing?.submittedScene, var old = previous?.scene(at: attempted.hourKey) {
+                let remote = snapshot.scene(at: attempted.hourKey)
                 if remote.title == attempted.title { old.title = attempted.title }
                 if remote.photoOrder == attempted.photoOrder { old.photoOrder = attempted.photoOrder }
                 old.pagePlaces = old.mergingPlaces(attempted.pagePlaces, since: old, confirmedBy: remote)
                 old.notes = old.notes.confirming(attempted.notes, against: remote.notes)
                 old.stickers = old.stickers.confirming(attempted.stickers, against: remote.stickers)
-                previous?.scenes.removeAll { $0.hour == old.hour }
+                previous?.scenes.removeAll { $0.hourKey == old.hourKey }
                 previous?.scenes.append(old)
             }
             if let proposed = local?.sharing?.submittedRetime,
                let remote = snapshot.photos.first(where: { $0.id == proposed.id && $0.uid == proposed.uid }),
                let index = previous?.photos.firstIndex(where: { $0.id == proposed.id }) {
                 if remote.minute == proposed.minute { previous?.photos[index].minute = remote.minute }
+                if let requested = proposed.dayOffset, (remote.dayOffset ?? 0) == requested {
+                    previous?.photos[index].dayOffset = remote.dayOffset
+                }
                 if let place = proposed.place, remote.place == DiaryPlace.normalized(place) {
                     previous?.photos[index].place = remote.place
                 }
@@ -301,8 +316,10 @@ extension DiaryBook {
         book.pendingPhotoRemovals = removed.isEmpty ? nil : removed
         book.photos = try binding.mergedPhotos(previous: previous?.photos ?? [], local: local?.photos ?? [],
                                                sources: sources, removed: removed)
-        for hour in Set(snapshot.scenes.map(\.hour)).union(local?.scenes.keys.map { $0 } ?? []) {
-            guard (0..<24).contains(hour) else { throw DiaryServiceError.invalidResponse }
+        for hour in Set(snapshot.scenes.map(\.hourKey)).union(local?.scenes.keys.map { $0 } ?? []) {
+            guard DiaryTimeline.isValid(dayOffset: DiaryTimeline.dayOffset(for: hour)) else {
+                throw DiaryServiceError.invalidResponse
+            }
             var scene = snapshot.scene(at: hour)
             guard validPagePlaces(scene.pagePlaces),
                   Set(scene.notes.map(\.id)).count == scene.notes.count,
@@ -310,7 +327,7 @@ extension DiaryBook {
                 throw DiaryServiceError.invalidResponse
             }
             if let order = scene.photoOrder {
-                let ids = Set(snapshot.photos.filter { $0.minute / 60 == hour }.map(\.id))
+                let ids = Set(snapshot.photos.filter { $0.hourKey == hour }.map(\.id))
                 guard (2...200).contains(order.count), Set(order).count == order.count,
                       order.allSatisfy(ids.contains) else { throw DiaryServiceError.invalidResponse }
             }
@@ -327,7 +344,7 @@ extension DiaryBook {
             let visible = Set(book.pictures(at: hour).map(\.id))
             let count = book.pageCount(at: hour)
             let places = scene.pagePlaces?.filter { (0..<count).contains($0.key) }
-            book.edit(hour) {
+            book.edit(hour, restoring: true) {
                 $0 = DiaryScene(title: scene.title, notes: notes, stickers: scene.stickers, photoOrder: scene.photoOrder,
                                 pagePlaces: places)
                 if local?.scenes[hour]?.title == scene.title { $0.japanese = local?.scenes[hour]?.japanese }
@@ -348,18 +365,23 @@ private extension SharedBinding {
             let id = remote.id
             let old = before[id]
             let copy = cached[id]
-            guard let person = people[remote.uid], (0..<1440).contains(remote.minute), validSharedPlace(remote.place),
+            guard let person = people[remote.uid], (0..<1440).contains(remote.minute),
+                  DiaryTimeline.isValid(dayOffset: remote.dayOffset), validSharedPlace(remote.place),
                   old == nil || old?.uid == remote.uid, copy == nil || copy?.person == person else {
                 throw DiaryServiceError.invalidResponse
             }
             if person == 0, removed.contains(id) || (old != nil && copy == nil) { continue }
             guard let source = copy?.source ?? sources[id] else { throw DiaryServiceError.invalidResponse }
             var minute = remote.minute
+            var dayOffset = remote.dayOffset
             var place = remote.place
             if person == 0, let copy, copy.minute != old?.minute { minute = copy.minute }
+            if person == 0, let copy, old == nil || (copy.dayOffset ?? 0) != (old?.dayOffset ?? 0) {
+                dayOffset = copy.dayOffset
+            }
             if person == 0, let copy, old == nil || copy.place != old?.place { place = copy.place }
             photos.append(DiaryPhoto(id: id, source: source, minute: minute, person: person,
-                                     isPick: copy?.isPick == true, place: place))
+                                     isPick: copy?.isPick == true, place: place, dayOffset: dayOffset))
         }
         // Missing from both versions means a new local shot. Missing only from the newest
         // version means the photographer deleted it, even if somebody starred their copy.
@@ -367,13 +389,16 @@ private extension SharedBinding {
         photos += local.filter {
             $0.person == 0 && before[$0.id] == nil && !remoteIDs.contains($0.id) && !removed.contains($0.id)
         }
-        return photos.sorted { $0.minute < $1.minute }
+        return photos.sorted { $0.timelineMinute < $1.timelineMinute }
     }
 }
 
 private extension SharedSnapshot {
     func scene(at hour: Int) -> SharedScene {
-        var scene = scenes.first { $0.hour == hour } ?? SharedScene(hour: hour, title: "", notes: [], stickers: [])
+        let offset = DiaryTimeline.dayOffset(for: hour)
+        var scene = scenes.first { $0.hourKey == hour } ?? SharedScene(
+            hour: DiaryTimeline.clockHour(hour), title: "", notes: [], stickers: [], dayOffset: offset == 0 ? nil : offset
+        )
         if scene.pagePlaces?.isEmpty == true { scene.pagePlaces = nil }
         return scene
     }
@@ -408,7 +433,7 @@ private extension SharedScene {
             notes: merge(notes, base: base.notes, local: own) { $0.uid == userID },
             stickers: merge(stickers, base: base.stickers, local: local.stickers),
             photoOrder: order,
-            pagePlaces: mergingPlaces(local.pagePlaces, since: base)
+            pagePlaces: mergingPlaces(local.pagePlaces, since: base), dayOffset: dayOffset
         )
     }
 

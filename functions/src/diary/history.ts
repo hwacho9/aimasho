@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getFirestore, Timestamp, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import type { EditActivity } from "./activity.js";
-import { hash, type Snapshot } from "./domain.js";
+import { dayField, hash, type Snapshot } from "./domain.js";
 import { activeInvitations, type InvitationRecord } from "./invitations.js";
 
 // Separate from the short-lived APNs queue. Store only references. Resolve the
@@ -14,7 +14,7 @@ const seconds = () => Math.floor(Date.now() / 1000);
 type Kind = "inviteReceived" | "inviteSent" | "accepted" | "declined" | "joined" | "photo" | EditActivity["kind"];
 type Change = {
   kind: Kind | "clearIncoming"; personHash: string; diaryID: string;
-  sourceID?: string; expiresAt?: number; hour?: number; page?: number;
+  sourceID?: string; expiresAt?: number; dayOffset?: number; hour?: number; page?: number;
   photoIDs?: string[];
 };
 type Entry = Change & { kind: Kind; id: string; createdAt: number; startedAt?: number };
@@ -44,6 +44,7 @@ export function nextHistory(items: Entry[], changes: Change[], now: number): Ent
     // new member must never inherit a previous member's batch of photos.
     const previous = result[0];
     if (kind === "photo" && previous?.kind === "photo" && previous.diaryID === diaryID &&
+        (previous.dayOffset ?? 0) === (change.dayOffset ?? 0) &&
         previous.personHash === personHash && previous.photoIDs && change.photoIDs) {
       const startedAt = previous.startedAt ?? previous.createdAt;
       if (now >= previous.createdAt && now - startedAt <= photoWindow) {
@@ -104,12 +105,12 @@ export async function recordResponse(tx: Transaction, book: Snapshot, uid: strin
 
 export async function recordEdit(tx: Transaction, activity: EditActivity, uid: string) {
   const { kind, diaryID, hour, page, recipients } = activity;
-  const change = { kind, diaryID, hour, page, personHash: hash(uid) };
+  const change = { kind, diaryID, ...dayField(activity.dayOffset), hour, page, personHash: hash(uid) };
   await record(tx, new Map(recipients.map(recipient => [recipient, [change]])));
 }
 
-export async function recordPhoto(tx: Transaction, book: Snapshot, uid: string, photoID: string) {
-  const change: Change = { kind: "photo", diaryID: book.id, personHash: hash(uid), photoIDs: [photoID] };
+export async function recordPhoto(tx: Transaction, book: Snapshot, uid: string, photoID: string, dayOffset?: number) {
+  const change: Change = { kind: "photo", diaryID: book.id, ...dayField(dayOffset), personHash: hash(uid), photoIDs: [photoID] };
   const peers = book.members.filter(member => member.uid !== uid);
   const latest = await record(tx, new Map(peers.map(member => [hash(member.uid), [change]])));
   // Only the first upload in each recipient's batch starts a push. Someone
@@ -117,7 +118,8 @@ export async function recordPhoto(tx: Transaction, book: Snapshot, uid: string, 
   return [...latest].filter(([, entry]) => entry.photoIDs?.length === 1).map(([owner]) => owner);
 }
 
-export function visibleActivity(item: Entry, uid: string, books: Map<string, Summary>, waiting: Map<string, Pending>) {
+export function visibleActivity(item: Entry, uid: string, books: Map<string, Summary>, waiting: Map<string, Pending>,
+  multiDay = true) {
   const { id, diaryID, kind, createdAt, personHash } = item;
   const book = books.get(diaryID);
   if (!book || hash(uid) === personHash) return;
@@ -146,18 +148,19 @@ export function visibleActivity(item: Entry, uid: string, books: Map<string, Sum
   if (!actor || ((kind === "joined" || kind === "accepted") && uid !== book.owner)) return;
   if (kind === "photo") {
     // Resolve against the current manifest, not the hour or page at upload.
-    const photos = new Map(book.photos?.filter(p => p.uid === actor.uid).map(p => [p.id, p]));
+    const photos = new Map(book.photos?.filter(p => p.uid === actor.uid && (multiDay || !p.dayOffset)).map(p => [p.id, p]));
     const ids = item.photoIDs?.filter(id => photos.has(id));
     if (!ids?.length) return;
     const photo = photos.get(ids[0])!;
-    return { ...common, person: actor.name, personUID: actor.uid, photoID: photo.id,
+    return { ...common, person: actor.name, personUID: actor.uid, photoID: photo.id, ...dayField(photo.dayOffset),
       hour: Math.floor(photo.minute / 60), ...(ids.length > 1 ? { photoCount: ids.length } : {}) };
   }
+  if (!multiDay && item.dayOffset) return;
   return { ...common, person: actor.name, personUID: actor.uid,
-    ...(item.hour === undefined ? {} : { hour: item.hour, page: item.page }) };
+    ...(item.hour === undefined ? {} : { ...dayField(item.dayOffset), hour: item.hour, page: item.page }) };
 }
 
-export async function activityHistory(uid: string) {
+export async function activityHistory(uid: string, multiDay: boolean) {
   const db = getFirestore();
   return db.runTransaction(async tx => {
     const ref = history().doc(hash(uid));
@@ -193,8 +196,11 @@ export async function activityHistory(uid: string) {
     const items = recent.flatMap(item => {
       const visible = visibleActivity(item, uid, books, waiting);
       if (!visible) return [];
+      // Always prune against the full manifest. A legacy reader cannot erase
+      // another day's events or photos that have since moved to a different day.
       keep.push(item);
-      return [visible];
+      const projected = multiDay ? visible : visibleActivity(item, uid, books, waiting, false);
+      return projected ? [projected] : [];
     });
     if (keep.length !== stored.length) saveHistory(tx, ref, keep);
     return { items };

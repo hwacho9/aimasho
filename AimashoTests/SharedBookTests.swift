@@ -17,6 +17,77 @@ final class SharedBookTests: XCTestCase {
                                  local: local, acknowledging: sent)
     }
 
+    func testSharedMidnightOnTwoDaysKeepsPhotosAndPagePlacesSeparate() throws {
+        let a = SharedPhoto(id: UUID(), minute: 57, uid: "me")
+        let b = SharedPhoto(id: UUID(), minute: 58, uid: "friend")
+        let c = SharedPhoto(id: UUID(), minute: 32, uid: "me", dayOffset: 1)
+        let remote = snapshot(photos: [a, b, c], scenes: [
+            SharedScene(hour: 0, title: "Yesterday", notes: [], stickers: [], pagePlaces: [0: "Tokyo"]),
+            SharedScene(hour: 0, title: "Today", notes: [], stickers: [], pagePlaces: [0: "Osaka"], dayOffset: 1)
+        ])
+        var book = try sync(remote, sources: [a.id: "a", b.id: "b", c.id: "c"])
+        XCTAssertEqual(book.hours, [0, 24])
+        XCTAssertEqual(book.photos.map(\.time), ["00:57", "00:58", "00:32"])
+        XCTAssertEqual(book.pagePhotos(at: 0, page: 0).map(\.id), [a.id, b.id])
+        XCTAssertEqual(book.pagePhotos(at: 24, page: 0).map(\.id), [c.id])
+        XCTAssertEqual(book.pagePlace(at: 0, page: 0), "Tokyo")
+        XCTAssertEqual(book.pagePlace(at: 24, page: 0), "Osaka")
+        XCTAssertNil(book.nextSharedEdit)
+        book.edit(24) { $0.title = "Day two" }
+        guard case .edit(let sent) = book.nextSharedEdit else { return XCTFail("Missing day two edit") }
+        XCTAssertEqual(sent.hour, 0)
+        XCTAssertEqual(sent.dayOffset, 1)
+        XCTAssertEqual(sent.pagePlaces, [0: "Osaka"])
+    }
+
+    func testSharingAndRecoveringThePreviousEveningKeepsItsOwnScene() throws {
+        let shot = DiaryPhoto(source: "beach", minute: 1439, person: 0, dayOffset: -1)
+        var book = DiaryBook(title: "Night", date: Date(), people: [0], photos: [shot])
+        book.edit(-1) { $0.title = "Eve" }
+        let base = try book.sharingBaseline(userID: "me", name: "Me")
+        book.sharing = SharedBinding(base: base, userID: "me", people: ["me": 0])
+        XCTAssertEqual(book.nextSharedEdit, .add(shot))
+        var remote = base
+        remote.revision += 1
+        remote.photos = [SharedPhoto(id: shot.id, minute: 1439, uid: "me", dayOffset: -1)]
+        let updated = try sync(remote, book, sent: .add(shot))
+        XCTAssertEqual(updated.nextSharedEdit, .edit(SharedScene(hour: 23, title: "Eve", notes: [],
+                                                               stickers: [], dayOffset: -1)))
+        let draft = try XCTUnwrap(updated.unsentAlbumDraft())
+        XCTAssertTrue(draft.photos.isEmpty)
+        XCTAssertEqual(draft.scene(at: -1).title, "Eve")
+    }
+
+    func testUndoDateCorrectionAfterLostRetimeResponseExplicitlyResetsTheDay() throws {
+        let shot = SharedPhoto(id: UUID(), minute: 32, uid: "me")
+        var remote = snapshot(photos: [shot])
+        var book = try sync(remote, sources: [shot.id: "a"])
+        book.retime(shot.id, minute: 32, dayOffset: 1)
+        let sent = book.nextSharedEdit
+        XCTAssertEqual(sent, .retime(shot.id, 32, dayOffset: 1))
+        remote.revision += 1
+        remote.photos[0].dayOffset = 1
+        book.sharing?.submittedRetime = remote.photos[0]
+        book.retime(shot.id, minute: 32, dayOffset: 0)
+        for edit in [nil, sent] {
+            let merged = try sync(remote, book, sent: edit)
+            XCTAssertEqual(merged.hours, [0])
+            XCTAssertEqual(merged.nextSharedEdit, .retime(shot.id, 32, dayOffset: 0))
+        }
+    }
+
+    func testRejectMalformedRemoteDayBeforeBuildingHourKeys() throws {
+        let shot = SharedPhoto(id: UUID(), minute: 32, uid: "me", dayOffset: Int.max)
+        XCTAssertThrowsError(try sync(snapshot(photos: [shot]), sources: [shot.id: "a"]))
+        for scene in [
+            SharedScene(hour: 0, title: "Invalid", notes: [], stickers: [], dayOffset: Int.min),
+            SharedScene(hour: 24, title: "Invalid", notes: [], stickers: []),
+            SharedScene(hour: Int.max, title: "Invalid", notes: [], stickers: [], dayOffset: -1)
+        ] {
+            XCTAssertThrowsError(try sync(snapshot(scenes: [scene])))
+        }
+    }
+
     func testSharedPlaceFollowsServerRevisionAndRejectsMalformedSnapshots() throws {
         let old = snapshot()
         let data = try JSONEncoder().encode(sync(old))

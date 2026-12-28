@@ -75,7 +75,7 @@ struct DiaryRoot: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var incomingInvite: String?
     @State private var queuedInvite: String?
-    @State private var cameraSharedID: UUID?
+    @State private var cameraBookID: UUID?
     @State private var group: CompanionGroup?
     @State private var selectedHour: Int?
     @State private var pair = 0
@@ -443,10 +443,10 @@ struct DiaryRoot: View {
             waitingForCameraDismissal = false
             if nextPanel == .today {
                 nextPanel = nil
-                if cameraSharedID != nil { panel = .add } else { beginTodayImport() }
+                if let cameraBookID { beginBookImport(cameraBookID) } else { beginTodayImport() }
             } else { presentQueuedInvite() }
         }) {
-            QuickCameraView(lang: lang, sharedTitle: cameraSharedID.flatMap { store.book($0)?.title }, onShot: { photo, time in
+            QuickCameraView(lang: lang, target: cameraBookID.flatMap { store.book($0) }, onShot: { photo, time in
                 pendingShot = (photo, time)
                 saveShot()
             }, onLibrary: {
@@ -603,15 +603,15 @@ struct DiaryRoot: View {
         feedback = lang("페이지를 삭제했어요.", "ページを削除しました。", "Page deleted.")
     }
 
-    private func startCapture() { launchCamera(sharedID: nil) }
+    private func startCapture() { launchCamera(bookID: nil) }
 
-    private func launchCamera(sharedID: UUID?) {
-        cameraSharedID = sharedID
+    private func launchCamera(bookID: UUID?) {
+        cameraBookID = bookID
         #if os(iOS)
         waitingForCameraDismissal = true
         camera = true
         #else
-        if sharedID != nil { panel = .add } else { beginTodayImport() }
+        if let bookID { beginBookImport(bookID) } else { beginTodayImport() }
         #endif
     }
 
@@ -620,17 +620,23 @@ struct DiaryRoot: View {
         panel = .today
     }
 
+    private func beginBookImport(_ id: UUID) {
+        guard current?.id == id else { return }
+        importingDay = .now
+        panel = .add
+    }
+
     private func saveShot() {
         guard let shot = pendingShot, !writingShot else { return }
         writingShot = true
         Task {
-            if let destination = await store.capture(shot.photo, at: shot.time, lang: lang, sharedID: cameraSharedID) {
+            if let destination = await store.capture(shot.photo, at: shot.time, lang: lang, bookID: cameraBookID) {
                 selectedHour = destination.hour
                 pair = destination.pair
                 editing = false
                 showingDiary = true
                 pendingShot = nil
-                feedback = cameraSharedID == nil ? lang("오늘 일기에 한 장 붙였어요", "今日の日記に一枚貼りました", "Photo added to today’s diary")
+                feedback = cameraBookID == nil ? lang("오늘 일기에 한 장 붙였어요", "今日の日記に一枚貼りました", "Photo added to today’s diary")
                     : lang("일기에 붙였어요", "日記に貼りました", "Photo added to the diary")
             } else { DiaryAnalytics.shared.action(.cameraSaveFailed) }
             writingShot = false
@@ -707,6 +713,7 @@ struct DiaryRoot: View {
             let clock = Calendar.current.dateComponents([.hour, .minute], from: importingDay)
             PhotoInputView(lang: lang, people: [0],
                            defaultMinute: (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
+                           defaultDay: DiaryTimeline.day(of: importingDay),
                            destination: destination?.title ?? lang("오늘 일기", "今日の日記", "Today’s diary")) { drafts in
                 importPhotos(drafts, on: importingDay)
             }
@@ -727,9 +734,12 @@ struct DiaryRoot: View {
                 } else { DiaryAnalytics.shared.action(.stationerySaveFailed) }
             }
         case .add:
-            let fallback = book.startMinute / 60 == hour ? book.startMinute : hour * 60
+            // A photo without metadata must not inherit yesterday's first photo time.
+            let empty = book.photos.isEmpty && book.scenes.isEmpty
+            let clock = Calendar.current.dateComponents([.hour, .minute], from: importingDay)
             PhotoInputView(lang: lang, people: book.isSample ? book.people : [0],
-                           defaultMinute: book.pictures(at: hour).first?.minute ?? fallback,
+                           defaultMinute: empty ? book.startMinute : (clock.hour ?? 0) * 60 + (clock.minute ?? 0),
+                           defaultDay: empty ? book.startDay : DiaryTimeline.day(of: importingDay),
                            destination: book.title,
                            remainingSharedSlots: book.sharing == nil ? nil : max(0, 200 - book.photos.count)) { drafts in importPhotos(drafts) }
         case .recap:
@@ -788,13 +798,17 @@ struct DiaryRoot: View {
                     }
                 }), pick: {
                     if toggleStar(photo.id) { transition() }
-                }, retime: { minute in
-                    guard store.update({ $0.retime(photo.id, minute: minute) }),
+                }, retime: { minute, day in
+                    guard let active = current, active.id == book.id else { return }
+                    let offset = DiaryTimeline.days(from: active.startDay, to: day)
+                    guard store.update({ $0.retime(photo.id, minute: minute, dayOffset: offset) }),
+                          let updated = current?.photos.first(where: { $0.id == photo.id }),
+                          updated.minute == minute, (updated.dayOffset ?? 0) == offset,
                           let destination = current?.spread(for: photo.id) else {
                         DiaryAnalytics.shared.action(.photoRetimeFailed)
                         return
                     }
-                    if minute != photo.minute, current?.photos.first(where: { $0.id == photo.id })?.minute == minute {
+                    if photo.timelineMinute != updated.timelineMinute {
                         DiaryAnalytics.shared.action(.photoRetimed)
                     }
                     selectedHour = destination.hour
@@ -868,7 +882,7 @@ struct DiaryRoot: View {
             if let current, current.sharing != nil, current.photos.count >= 200 {
                 analytics.action(.diaryPhotoLimit)
                 feedback = lang("한 일기에 사진을 200장까지 넣을 수 있어요.", "一冊に写真を200枚まで追加できます。", "You can add up to 200 photos per diary.")
-            } else { launchCamera(sharedID: sharedFocus) }
+            } else { launchCamera(bookID: current?.isSample == false ? current?.id : nil) }
         case .stationery:
             analytics.action(.diaryStationery)
             panel = .stationery
@@ -896,7 +910,7 @@ struct DiaryRoot: View {
         case .add:
             analytics.action(.diaryImport)
             if current?.isSample == true { beginTodayImport() }
-            else { panel = .add }
+            else if let id = current?.id { beginBookImport(id) }
         case .export:
             analytics.action(.diaryExport)
             panel = .export

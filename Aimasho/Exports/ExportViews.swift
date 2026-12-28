@@ -31,7 +31,7 @@ struct RecapView: View {
                                            systemImage: "photo.badge.plus")
                 } else {
                     let chosen = selection.pictures(in: book)
-                    let lastHour = chosen.last.map { $0.minute / 60 }
+                    let lastHour = chosen.last?.hourKey
                     let recipe = PrintRecipe.recap(book: book, frame: frame, selection: selection,
                                                    includeTitle: includeTitle, includeNote: includeNote)
                     PrintPanel(lang: lang, recipe: recipe, height: 328) {
@@ -51,7 +51,8 @@ struct RecapView: View {
                 }
             }
             .background(Theme.paper)
-            .navigationTitle(lang("오늘의 한 장", "一日のまとめ", "Recap"))
+            .navigationTitle(book.hasOtherDays ? lang("일기 리캡", "日記の振り返り", "Diary recap")
+                             : lang("오늘의 한 장", "一日のまとめ", "Recap"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -70,6 +71,7 @@ struct RecapView: View {
 
     private func photoPicker(_ chosen: [DiaryPhoto]) -> some View {
         let full = chosen.count == StorySelection.limit
+        let dated = book.hasOtherDays
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(lang("시간순으로 담기", "時間順に並べる", "By time taken")).font(.headline)
@@ -101,8 +103,9 @@ struct RecapView: View {
                 .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 10) {
-                    ForEach(book.photos.sorted { $0.minute < $1.minute }) { photo in
+                    ForEach(book.photos.sorted { $0.timelineMinute < $1.timelineMinute }) { photo in
                         let index = chosen.firstIndex { $0.id == photo.id }
+                        let stamp = dated ? book.pageDayStamp(at: photo.hourKey, lang: lang) + " " + photo.time : photo.time
                         VStack(spacing: 0) {
                             Button {
                                 if index == nil { DiaryAnalytics.shared.action(.recapSelectPhoto) }
@@ -116,7 +119,7 @@ struct RecapView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(full && index == nil)
-                            .accessibilityLabel(lang("사진", "写真", "Photo") + " " + photo.time)
+                            .accessibilityLabel(lang("사진", "写真", "Photo") + " " + stamp)
                             .accessibilityAddTraits(index == nil ? [] : .isSelected)
                             .accessibilityIdentifier("recap.pick.\(photo.id)")
                             Button {
@@ -124,15 +127,21 @@ struct RecapView: View {
                                 onPick(photo.id)
                             } label: {
                                 HStack(spacing: 5) {
-                                    Text(verbatim: photo.time)
-                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    VStack(spacing: 1) {
+                                        if dated {
+                                            Text(verbatim: book.pageDayStamp(at: photo.hourKey, lang: lang, compact: true))
+                                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                        }
+                                        Text(verbatim: photo.time)
+                                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    }
                                     Image(systemName: photo.isPick ? "star.fill" : "star")
                                         .font(.system(size: 16))
                                         .foregroundStyle(photo.isPick ? Theme.coral : Theme.muted)
                                 }.frame(width: 80, height: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(photo.time + (photo.isPick
+                            .accessibilityLabel(stamp + (photo.isPick
                                 ? lang(" 즐겨찾기 해제", " お気に入りから外す", ", remove from favorites")
                                 : lang(" 즐겨찾기 추가", " お気に入りに追加", ", add to favorites")))
                             .accessibilityIdentifier("recap.star.\(photo.id)")

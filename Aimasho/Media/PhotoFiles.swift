@@ -7,6 +7,7 @@ struct PhotoDraft: Sendable {
     let minute: Int
     let person: Int
     var place: String?
+    var day: Date?
 }
 
 /// Only a coarse grid cell survives the picker read. Neither the draft nor its JPEG stores coordinates.
@@ -32,6 +33,7 @@ struct PreparedPhoto: Sendable {
     let minute: Int?
     let thumbnail: CGImage
     let placeHint: PhotoPlaceHint?
+    var captureDay: Date?
 }
 
 /// The focus is relative to the upright photo, so rotating the device doesn't change the crop.
@@ -155,8 +157,9 @@ enum PhotoFiles {
         let properties = CGImageSourceCopyPropertiesAtIndex(file, 0, nil) as? [CFString: Any] ?? [:]
         let gps = includePlaceHint ? properties[kCGImagePropertyGPSDictionary] as? [CFString: Any] : nil
         let raster = try rendered(photo, width: photo.width, height: photo.height)
-        return PreparedPhoto(jpeg: try encodeJPEG(raster, quality: 0.89), minute: captureMinute(from: properties),
-                             thumbnail: preview, placeHint: gps.flatMap(PhotoPlaceHint.init(gps:)))
+        let stamp = captureStamp(from: properties)
+        return PreparedPhoto(jpeg: try encodeJPEG(raster, quality: 0.89), minute: stamp.minute,
+                             thumbnail: preview, placeHint: gps.flatMap(PhotoPlaceHint.init(gps:)), captureDay: stamp.day)
     }
 
     static func cropSource(_ data: Data) throws -> CGImage {
@@ -174,7 +177,8 @@ enum PhotoFiles {
         let jpeg = try encodeJPEG(raster, quality: 0.89)
         guard let file = CGImageSourceCreateWithData(jpeg as CFData, nil),
               let preview = thumbnail(from: file, size: 180) else { throw CocoaError(.fileReadCorruptFile) }
-        return PreparedPhoto(jpeg: jpeg, minute: photo.minute, thumbnail: preview, placeHint: photo.placeHint)
+        return PreparedPhoto(jpeg: jpeg, minute: photo.minute, thumbnail: preview, placeHint: photo.placeHint,
+                             captureDay: photo.captureDay)
     }
 
     // Drawing a new raster strips source metadata, including location, before JPEG encoding.
@@ -220,15 +224,20 @@ enum PhotoFiles {
     }
 
     // Preserve the camera's wall clock irrespective of the user's current time zone.
-    private static func captureMinute(from properties: [CFString: Any]) -> Int? {
+    private static func captureStamp(from properties: [CFString: Any]) -> (day: Date?, minute: Int?) {
         guard let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
-              let original = exif[kCGImagePropertyExifDateTimeOriginal] as? String else { return nil }
+              let original = exif[kCGImagePropertyExifDateTimeOriginal] as? String else { return (nil, nil) }
         let parts = original.split(separator: " ")
-        guard parts.count == 2 else { return nil }
+        guard parts.count == 2 else { return (nil, nil) }
+        let date = parts[0].split(separator: ":")
+        var day: Date?
+        if date.count == 3, let year = Int(date[0]), let month = Int(date[1]), let number = Int(date[2]) {
+            day = DiaryTimeline.day(year: year, month: month, day: number)
+        }
         let time = parts[1].split(separator: ":")
         guard time.count == 3, let h = Int(time[0]), let m = Int(time[1]),
-              (0..<24).contains(h), (0..<60).contains(m) else { return nil }
-        return h * 60 + m
+              (0..<24).contains(h), (0..<60).contains(m) else { return (day, nil) }
+        return (day, h * 60 + m)
     }
 }
 

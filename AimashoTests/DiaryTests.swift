@@ -48,6 +48,110 @@ final class DiaryTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testSameDiaryCaptureAt0032AfterYesterday0057And0058OpensANewDay() async throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let yesterday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 0, minute: 57)))
+        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 0, minute: 32)))
+        var book = DiaryBook(title: "Night", date: yesterday, people: [0], dayZone: calendar.timeZone.identifier)
+        let base = try book.sharingBaseline(userID: "me", name: "Me")
+        book.sharing = SharedBinding(base: base, userID: "me", people: ["me": 0])
+        book.add([DiaryPhoto(source: "beach", minute: 57, person: 0),
+                  DiaryPhoto(source: "window", minute: 58, person: 0)])
+        book.edit(0) { $0.title = "Yesterday" }
+        let disk = temporaryDisk()
+        try disk.save(DiaryArchive(books: [book]))
+        let store = DiaryStore(disk: disk, service: nil)
+        let file = try XCTUnwrap(Resources.url("soda", "jpg"))
+        let photo = try PhotoFiles.prepare(Data(contentsOf: file))
+        defer { store.archive.current?.photos.filter { !["beach", "window"].contains($0.source) }.forEach { PhotoFiles.remove($0.source) } }
+        let position = await store.capture(photo, at: today, lang: .ko, bookID: book.id)
+        let saved = try XCTUnwrap(disk.load()?.current)
+        XCTAssertEqual(saved.id, book.id)
+        XCTAssertEqual(saved.hours, [0, 24])
+        XCTAssertEqual(saved.pagePhotos(at: 0, page: 0).map(\.time), ["00:57", "00:58"])
+        XCTAssertEqual(saved.pagePhotos(at: 24, page: 0).map(\.time), ["00:32"])
+        XCTAssertEqual(saved.photos.map(\.time), ["00:57", "00:58", "00:32"])
+        XCTAssertEqual(saved.scene(at: 24).title, "")
+        XCTAssertEqual(position?.hour, 24)
+        XCTAssertEqual(position?.pair, 0)
+    }
+
+    @MainActor
+    func testImportAndCorrectionKeepSameClockOnDifferentDatesSeparate() throws {
+        let disk = temporaryDisk()
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-31T15:50:00Z"))
+        var book = DiaryBook(title: "Tokyo", date: date, people: [0], dayZone: "Asia/Tokyo")
+        book.add([DiaryPhoto(source: "beach", minute: 32, person: 0)])
+        book.edit(0) { $0.title = "Jan 1" }
+        try disk.save(DiaryArchive(books: [book]))
+        let store = DiaryStore(disk: disk, service: nil)
+        let earlier = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-31T00:00:00Z"))
+        let later = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-02T00:00:00Z"))
+        let page = store.receive([PhotoDraft(source: "soda", minute: 32, person: 0, day: later),
+                                  PhotoDraft(source: "shell", minute: 1439, person: 0, day: earlier)])
+        XCTAssertEqual(page?.hour, 24)
+        var saved = try XCTUnwrap(disk.load()?.current)
+        XCTAssertEqual(saved.hours, [-1, 0, 24])
+        XCTAssertEqual(saved.photos.map(\.source), ["shell", "beach", "soda"])
+        XCTAssertEqual(saved.day(for: -1), earlier)
+        XCTAssertEqual(saved.day(for: 24), later)
+        XCTAssertEqual(DiaryPagePosition(hour: -1, pair: 0).neighbor(1, in: saved)?.hour, 0)
+        XCTAssertEqual(DiaryPagePosition(hour: 0, pair: 0).neighbor(1, in: saved)?.hour, 24)
+        let legacy = try XCTUnwrap(saved.photos.first { $0.source == "beach" })
+        saved.retime(legacy.id, minute: 32, dayOffset: 1)
+        XCTAssertEqual(saved.spread(for: legacy.id)?.hour, 24)
+        XCTAssertEqual(saved.scene(at: 0).title, "Jan 1")
+        XCTAssertTrue(saved.pictures(at: 0).isEmpty)
+        XCTAssertEqual(saved.pictures(at: 24).count, 2)
+        XCTAssertTrue(saved.setPagePlace("Cafe", at: 24, page: 0))
+        let laterPhoto = try XCTUnwrap(saved.photos.first { $0.source == "soda" })
+        XCTAssertTrue(saved.swapPhotos(legacy.id, laterPhoto.id, at: 24, page: 0))
+        saved.retime(legacy.id, minute: 33)
+        XCTAssertEqual(saved.spread(for: legacy.id)?.hour, 24)
+        saved.retime(legacy.id, minute: 32, dayOffset: 0)
+        XCTAssertEqual(saved.spread(for: legacy.id)?.hour, 0)
+        XCTAssertNil(saved.scene(at: 24).photoOrder)
+        XCTAssertTrue(saved.removePage(try XCTUnwrap(saved.pageRemoval(at: 24, page: 0))))
+        XCTAssertEqual(saved.hours, [-1, 0])
+        XCTAssertEqual(saved.scene(at: 0).title, "Jan 1")
+    }
+
+    @MainActor
+    func testOpenDiaryCameraStaysInThatDiaryButHomeUsesToday() async throws {
+        let disk = temporaryDisk()
+        let calendar = Calendar(identifier: .gregorian)
+        let initial = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23, minute: 59)))
+        let shutter = try XCTUnwrap(calendar.date(byAdding: .minute, value: 1, to: initial))
+        let book = DiaryBook(title: "New Year", date: initial, people: [0])
+        try disk.save(DiaryArchive(books: [book]))
+        let store = DiaryStore(disk: disk, service: nil)
+        let file = try XCTUnwrap(Resources.url("soda", "jpg"))
+        let photo = try PhotoFiles.prepare(Data(contentsOf: file))
+        defer { store.archive.books.flatMap(\.photos).forEach { PhotoFiles.remove($0.source) } }
+        let inside = await store.capture(photo, at: shutter, lang: .ko, bookID: book.id)
+        XCTAssertEqual(inside?.hour, 24)
+        XCTAssertEqual(store.archive.books.count, 1)
+        XCTAssertEqual(store.archive.current?.id, book.id)
+        let home = await store.capture(photo, at: shutter, lang: .ko)
+        XCTAssertEqual(home?.hour, 0)
+        XCTAssertEqual(store.archive.books.count, 2)
+        XCTAssertNotEqual(store.archive.current?.id, book.id)
+    }
+
+    func testCalendarDayDifferenceIgnoresDSTAndRejectsInvalidDates() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let before = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-08T08:58:00Z"))
+        let after = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-09T07:32:00Z"))
+        let start = DiaryTimeline.day(of: before, in: zone)
+        XCTAssertEqual(DiaryTimeline.days(from: start, to: DiaryTimeline.day(of: after, in: zone)), 1)
+        XCTAssertEqual(DiaryTimeline.clockHour(-1), 23)
+        XCTAssertEqual(DiaryTimeline.dayOffset(for: -24), -1)
+        XCTAssertEqual(DiaryTimeline.dayOffset(for: -25), -2)
+        XCTAssertNil(DiaryTimeline.day(year: 2026, month: 2, day: 29))
+        XCTAssertNotNil(DiaryTimeline.day(year: 2028, month: 2, day: 29))
+    }
+
     func testPagingTraversesAllSheetsBeforeTheNextHourAndBack() throws {
         var book = try emptyBook()
         book.add((0..<5).map { DiaryPhoto(source: "shot\($0)", minute: 600 + $0, person: 0) })

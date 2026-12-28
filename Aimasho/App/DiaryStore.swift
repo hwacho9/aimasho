@@ -165,14 +165,18 @@ import SwiftUI
 
     /// New files belong to this transaction until the archive has been committed.
     func receive(_ drafts: [PhotoDraft], on day: Date? = nil, lang: Language = .system) -> (hour: Int, pair: Int)? {
-        let incoming = drafts.map {
-            DiaryPhoto(source: $0.source, minute: $0.minute, person: $0.person, place: DiaryPlace.normalized($0.place))
-        }
         let target = day == nil ? archive.current : day.flatMap { archive.bookForCapture(at: $0) }
+        let start = target?.startDay ?? day.map { DiaryTimeline.day(of: $0) }
+        let incoming = drafts.map { draft in
+            let offset = start.flatMap { start in draft.day.map { DiaryTimeline.days(from: start, to: $0) } }
+            return DiaryPhoto(source: draft.source, minute: draft.minute, person: draft.person,
+                              place: DiaryPlace.normalized(draft.place), dayOffset: offset == 0 ? nil : offset)
+        }
         let people = target?.sharing == nil ? (target?.people ?? (day == nil ? nil : [0])) : [0]
         guard let first = incoming.first, let people,
               target?.sharing == nil || (target?.photos.count ?? 0) + incoming.count <= 200,
-              incoming.allSatisfy({ people.contains($0.person) && (0..<1440).contains($0.minute) && DiaryPlace.isValid($0.place) }),
+              incoming.allSatisfy({ people.contains($0.person) && (0..<1440).contains($0.minute)
+                  && DiaryTimeline.isValid(dayOffset: $0.dayOffset) && DiaryPlace.isValid($0.place) }),
               commit({ library in
                   if let day { library.ensureDay(at: day, lang: lang) }
                   library.update { $0.add(incoming) }
@@ -188,18 +192,21 @@ import SwiftUI
         return destination
     }
 
-    func capture(_ photo: PreparedPhoto, at time: Date, lang: Language, sharedID: UUID? = nil) async -> (hour: Int, pair: Int)? {
+    func capture(_ photo: PreparedPhoto, at time: Date, lang: Language, bookID: UUID? = nil) async -> (hour: Int, pair: Int)? {
         let clock = Calendar.current.dateComponents([.hour, .minute], from: time)
         let minute = (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
+        let day = DiaryTimeline.day(of: time)
+        let membership = archive.current?.sharing?.userID
         do {
             let source = try await Task.detached(priority: .userInitiated) { try PhotoFiles.write(photo) }.value
-            if let sharedID {
-                guard archive.current?.id == sharedID, archive.current?.sharing != nil else {
+            if let bookID {
+                guard let current = archive.current, current.id == bookID, !current.isSample,
+                      current.sharing?.userID == membership else {
                     PhotoFiles.remove(source)
                     savingFailed = true
                     return nil
                 }
-                return receive([PhotoDraft(source: source, minute: minute, person: 0)])
+                return receive([PhotoDraft(source: source, minute: minute, person: 0, day: day)])
             }
             let person = archive.bookForCapture(at: time)?.people.first ?? 0
             return receive([PhotoDraft(source: source, minute: minute, person: person)], on: time, lang: lang)

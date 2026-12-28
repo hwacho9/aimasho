@@ -162,24 +162,25 @@ struct DetailSheet: View {
     private var editable: Bool { book.canEditPhoto(photo) }
     @Binding var place: String
     let pick: () -> Void
-    let retime: (Int) -> Void
+    let retime: (Int, Date) -> Void
     let remove: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var removing = false
     @State private var proposedMinute: Int?
+    @State private var proposedDay: Date?
 
-    private var clock: Binding<Date> {
-        Binding(get: {
-            Date(timeIntervalSinceReferenceDate: Double((proposedMinute ?? photo.minute) * 60))
-        }, set: {
-            let minute = (Int($0.timeIntervalSinceReferenceDate / 60) % 1440 + 1440) % 1440
+    private var originalDay: Date { book.day(for: photo.hourKey) }
+    private var day: Date { proposedDay ?? originalDay }
+    private var minute: Int { proposedMinute ?? photo.minute }
+
+    private var timestamp: some View {
+        PhotoTimestampPicker(lang: lang, day: Binding(get: { day }, set: { proposedDay = $0 }),
+                             minute: Binding(get: { minute }, set: { proposedMinute = $0 }),
+                             identifier: "photo") {
             // A single spin can produce many intermediate DatePicker updates.
-            if proposedMinute == nil {
-                guard minute != photo.minute else { return }
-                DiaryAnalytics.shared.action(.photoTimeEdit)
-            }
-            proposedMinute = minute
-        })
+            if proposedDay == nil && proposedMinute == nil { DiaryAnalytics.shared.action(.photoTimeEdit) }
+        }
+        .tint(Theme.teal)
     }
 
     var body: some View {
@@ -192,11 +193,6 @@ struct DetailSheet: View {
                     let name = book.participantName(photo.person, lang: lang)
                     AvatarView(person: photo.person, size: 29, name: name)
                     Text(name).bold().lineLimit(1).minimumScaleFactor(0.8)
-                    if editable {
-                        DatePicker(lang("촬영 시각", "撮影時刻", "Time taken"), selection: clock, displayedComponents: .hourAndMinute)
-                            .labelsHidden().environment(\.timeZone, .gmt)
-                            .accessibilityIdentifier("photo.clock")
-                    } else { Text(photo.time).monospacedDigit() }
                     Spacer()
                     if photo.source.hasSuffix(".jpg"), let preview = PhotoFiles.preview(photo.source) {
                         ShareLink(item: DiaryJPEG(source: photo.source),
@@ -208,22 +204,30 @@ struct DetailSheet: View {
                         .simultaneousGesture(TapGesture().onEnded { DiaryAnalytics.shared.action(.photoShareTap) })
                     }
                 }
+                if editable {
+                    timestamp
+                } else {
+                    Text(verbatim: book.pageDayStamp(at: photo.hourKey, lang: lang) + "  " + photo.time)
+                        .monospacedDigit()
+                }
                 if editable || !place.isEmpty {
                     DiaryPlaceField(lang: lang, place: $place, shared: book.sharing != nil, editable: editable,
                                     title: lang("사진 장소", "写真の場所", "Photo location"))
                         .accessibilityIdentifier("detail.place")
                 }
-                if let proposedMinute, proposedMinute != photo.minute {
-                    Text(lang("사진만 새 시각으로 이동해요. 한마디와 스티커는 원래 페이지에 남아요.",
+                if editable && (day != originalDay || minute != photo.minute) {
+                    Text(lang("사진만 옮겨요. 한마디와 스티커는 원래 페이지에 남아요.",
                               "写真だけ移動します。ひと言とシールは元のページに残ります。",
-                              "Only the photo moves to the new time. Notes and stickers stay on the original page."))
+                              "Only the photo moves. Notes and stickers stay on the original page."))
                         .font(.footnote).foregroundStyle(Theme.muted)
                     Button {
                         DiaryAnalytics.shared.action(.photoRetimeSubmit)
-                        retime(proposedMinute)
+                        retime(minute, day)
                     } label: {
-                        Label(lang("시각 변경", "時刻を変更", "Change time"), systemImage: "clock").frame(maxWidth: .infinity)
+                        Label(lang("날짜와 시간 변경", "日時を変更", "Change date and time"), systemImage: "calendar.badge.clock")
+                            .frame(maxWidth: .infinity)
                     }.buttonStyle(ActionPill(tint: Theme.teal))
+                    .accessibilityIdentifier("photo.retime")
                 } else {
                     Button {
                         DiaryAnalytics.shared.action(.photoStarTap)
@@ -250,9 +254,9 @@ struct DetailSheet: View {
                     .photoDeleteConfirmation(lang: lang, shared: book.sharing != nil,
                                              isPresented: $removing, remove: remove)
                 } else {
-                    Text(lang("사진을 올린 사람만 장소를 바꾸거나 사진을 삭제할 수 있어요.",
-                              "場所を変更したり写真を削除したりできるのは投稿した人だけです。",
-                              "Only the person who added this photo can change its place or delete it."))
+                    Text(lang("사진을 올린 사람만 날짜, 시간, 장소를 바꾸거나 사진을 삭제할 수 있어요.",
+                              "日時や場所を変更したり写真を削除したりできるのは投稿した人だけです。",
+                              "Only the person who added this photo can edit its date, time or location, or delete it."))
                         .font(.footnote).foregroundStyle(Theme.muted)
                 }
             }

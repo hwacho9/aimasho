@@ -1,5 +1,22 @@
 import SwiftUI
 
+extension DiaryBook {
+    func pageDayStamp(at hour: Int, lang: Language, compact: Bool = false) -> String {
+        let date = day(for: hour)
+        if compact {
+            return date.formatted(.verbatim("\(month: .twoDigits).\(day: .twoDigits)", locale: lang.locale,
+                                            timeZone: .gmt, calendar: .init(identifier: .gregorian)))
+        }
+        if lang == .en {
+            var style = Date.FormatStyle.dateTime.year().month(.abbreviated).day().locale(lang.locale)
+            style.timeZone = .gmt
+            return date.formatted(style)
+        }
+        return date.formatted(.verbatim("\(year: .defaultDigits).\(month: .twoDigits).\(day: .twoDigits)",
+                                        locale: lang.locale, timeZone: .gmt, calendar: .init(identifier: .gregorian)))
+    }
+}
+
 enum DiaryAction {
     case home, library, companions, albumSettings, capture, stationery, recap, add, note, edit, export, stickers
     case show(Int, Int), photo(UUID), pick(UUID), removePhoto(UUID), move(DiarySticker), stick(String), unstick(UUID)
@@ -206,18 +223,22 @@ private struct DiaryPage: View {
     }
 
     private var marks: some View {
-        ForEach(book.hours, id: \.self) { value in
+        let hours = book.hours
+        let dated = book.hasOtherDays
+        return ForEach(hours, id: \.self) { value in
             let active = value == hour
-            let time = book.pictures(at: value).first?.time ?? String(format: "%02d:%02d", value, value == book.startMinute / 60 ? book.startMinute % 60 : 0)
+            let time = book.pictures(at: value).first?.time ?? String(
+                format: "%02d:%02d", DiaryTimeline.clockHour(value), value == book.startMinute / 60 ? book.startMinute % 60 : 0
+            )
             Button {
                 DiaryAnalytics.shared.action(.hourSelect)
                 action(.show(value, 0))
             } label: {
-                VStack(spacing: 5) {
+                VStack(spacing: dated ? 1 : 5) {
                     ZStack {
                         HStack(spacing: 0) {
-                            Rectangle().opacity(value == book.hours.first ? 0 : 1)
-                            Rectangle().opacity(value == book.hours.last ? 0 : 1)
+                            Rectangle().opacity(value == hours.first ? 0 : 1)
+                            Rectangle().opacity(value == hours.last ? 0 : 1)
                         }.frame(height: 1.4).foregroundStyle(Theme.muted.opacity(0.4))
                         Circle().fill(active ? Theme.coral : Theme.paper)
                             .stroke(active ? Theme.coral : Theme.muted.opacity(0.75), lineWidth: 1.6)
@@ -226,12 +247,18 @@ private struct DiaryPage: View {
                             Circle().stroke(Theme.coral.opacity(0.18), lineWidth: 3).frame(width: 15, height: 15)
                         }
                     }.frame(height: 18)
+                    if dated {
+                        Text(verbatim: book.pageDayStamp(at: value, lang: lang, compact: true))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(active ? Theme.coral : Theme.muted)
+                    }
                     Text(time).font(.system(size: 13, weight: active ? .bold : .medium, design: .monospaced))
                         .foregroundStyle(active ? Theme.coral : Theme.muted)
                 }
-                .frame(width: book.hours.count <= 4 ? contentWidth / CGFloat(book.hours.count) : 64, height: 44)
+                .frame(width: hours.count <= 4 ? contentWidth / CGFloat(hours.count) : 64, height: dated ? 52 : 44)
                 .contentShape(Rectangle())
             }
+            .accessibilityLabel(dated ? book.pageDayStamp(at: value, lang: lang) + " " + time : time)
             .accessibilityIdentifier("diary.hour.\(value)")
             .accessibilityAddTraits(active ? .isSelected : [])
             .id(value)

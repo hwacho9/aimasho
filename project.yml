@@ -72,7 +72,7 @@ targets:
         PRODUCT_MODULE_NAME: Aimasho
         CODE_SIGN_ENTITLEMENTS: Aimasho/Support/Aimasho.entitlements
         OTHER_LDFLAGS: "$(inherited) -ObjC"
-        CURRENT_PROJECT_VERSION: 14
+        CURRENT_PROJECT_VERSION: 15
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES

@@ -14,25 +14,25 @@ struct StorySelection: Equatable {
     private(set) var ids: Set<UUID>
 
     init(book: DiaryBook) {
-        let ordered = book.photos.sorted { $0.minute < $1.minute }
+        let ordered = book.photos.sorted { $0.timelineMinute < $1.timelineMinute }
         let stars = ordered.filter(\.isPick)
         let pool = stars.isEmpty ? ordered : stars
         if pool.count <= Self.limit {
             ids = Set(pool.map(\.id))
         } else {
-            // Include both ends of the day, even when most photos were taken early.
+            // Include both ends of the diary, even when most photos were taken early.
             ids = Set((0..<Self.limit).map { pool[$0 * (pool.count - 1) / (Self.limit - 1)].id })
         }
     }
 
     /// Use time distance so bursts at the start of a walk do not crowd out the middle.
     mutating func chooseThreeMoments(in book: DiaryBook) {
-        let ordered = book.photos.sorted { $0.minute < $1.minute }
+        let ordered = book.photos.sorted { $0.timelineMinute < $1.timelineMinute }
         guard ordered.count >= 3, let first = ordered.first, let last = ordered.last else { return }
         let interior = ordered.dropFirst().dropLast()
-        let target = first.minute + last.minute
+        let target = first.timelineMinute + last.timelineMinute
         let middle = interior.min { a, b in
-            abs(2 * a.minute - target) < abs(2 * b.minute - target)
+            abs(2 * a.timelineMinute - target) < abs(2 * b.timelineMinute - target)
         }
         if let middle { ids = [first.id, middle.id, last.id] }
     }
@@ -42,7 +42,7 @@ struct StorySelection: Equatable {
     }
 
     func pictures(in book: DiaryBook) -> [DiaryPhoto] {
-        book.photos.filter { ids.contains($0.id) }.sorted { $0.minute < $1.minute }
+        book.photos.filter { ids.contains($0.id) }.sorted { $0.timelineMinute < $1.timelineMinute }
     }
 }
 
@@ -77,6 +77,7 @@ struct PrintRecipe: Equatable {
 
     private let title: String
     private let date: String
+    private let endDate: String?
     private let sources: [String]
     let times: [String]
     private let layout: Layout
@@ -85,6 +86,7 @@ struct PrintRecipe: Equatable {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .gmt
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
     }
@@ -92,9 +94,17 @@ struct PrintRecipe: Equatable {
     static func recap(book: DiaryBook, frame: Frame, selection: StorySelection? = nil,
                       includeTitle: Bool = false, includeNote: Bool = false) -> PrintRecipe {
         let chosen = (selection ?? StorySelection(book: book)).pictures(in: book)
-        let caption = includeNote ? chosen.last.flatMap { book.scene(at: $0.minute / 60).notes.last?.body } : nil
-        return PrintRecipe(title: includeTitle ? book.title : "", date: day(book.calendarDate()),
-                           sources: chosen.map(\.source), times: chosen.map(\.time),
+        let caption = includeNote ? chosen.last.flatMap { book.scene(at: $0.hourKey).notes.last?.body } : nil
+        let dates = chosen.map { day(book.day(for: $0.hourKey)) }
+        let start = dates.first ?? day(book.startDay)
+        let end = dates.last == start ? nil : dates.last
+        let times = zip(chosen, dates).map { photo, date in
+            guard let end else { return photo.time }
+            let stamp = end.prefix(4) == start.prefix(4) ? String(date.suffix(5)) : date
+            return stamp.replacingOccurrences(of: "-", with: ".") + " " + photo.time
+        }
+        return PrintRecipe(title: includeTitle ? book.title : "", date: start, endDate: end,
+                           sources: chosen.map(\.source), times: times,
                            layout: .story(frame, caption ?? ""))
     }
 
@@ -104,7 +114,7 @@ struct PrintRecipe: Equatable {
         let photos = book.pagePhotos(at: hour, page: page)
         let notes = includeNote ? book.pageNotes(at: hour, page: page).map(PrintedNote.init) : []
         let heading = includeTitle && !scene.title.isEmpty ? scene.title : lang("이 순간", "この瞬間", "This moment")
-        return PrintRecipe(title: includeTitle ? book.title : "", date: day(book.calendarDate()),
+        return PrintRecipe(title: includeTitle ? book.title : "", date: day(book.day(for: hour)), endDate: nil,
                            sources: photos.map(\.source), times: photos.map(\.time),
                            layout: .page(book.paperStyle, heading, scene.stickers, notes))
     }
@@ -124,7 +134,8 @@ struct PrintRecipe: Equatable {
         case .story: "recap"
         case .page: times[0].replacingOccurrences(of: ":", with: "")
         }
-        return await Self.encode(image, filename: "\(Brand.name)-\(date)-\(suffix)")
+        let span = date + (endDate.map { "_" + $0 } ?? "")
+        return await Self.encode(image, filename: "\(Brand.name)-\(span)-\(suffix)")
     }
 
     // Compress the final raster off the main actor. Share and save use the same bytes as the preview.
@@ -146,7 +157,7 @@ struct PrintRecipe: Equatable {
                            notes: notes.map(\.label), images: images, times: times)
                 .environment(\.diaryPaper, style)
         case let .story(frame, note):
-            RecapPrint(title: title, date: date, frame: frame, images: images, times: times, note: note)
+            RecapPrint(title: title, date: date, endDate: endDate, frame: frame, images: images, times: times, note: note)
         }
     }
 }
@@ -155,6 +166,7 @@ struct PrintRecipe: Equatable {
 private struct RecapPrint: View {
     let title: String
     let date: String
+    let endDate: String?
     let frame: PrintRecipe.Frame
     let images: [CGImage]
     let times: [String]
@@ -200,14 +212,16 @@ private struct RecapPrint: View {
     }
 
     private var header: some View {
-        HStack(spacing: 4) {
+        let span = date + (endDate.map { " – " + $0 } ?? "")
+        let label = endDate == nil ? "A DAY IN FRAMES" : "DAYS IN FRAMES"
+        return HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(verbatim: title.isEmpty ? "A DAY IN FRAMES" : date.replacingOccurrences(of: "-", with: " · "))
+                Text(verbatim: title.isEmpty ? label : span.replacingOccurrences(of: "-", with: " · "))
                     .font(.system(size: 10, weight: .bold, design: .monospaced)).tracking(1.5)
-                    .foregroundStyle(accent)
-                Text(verbatim: title.isEmpty ? date.replacingOccurrences(of: "-", with: ".") : title)
+                    .foregroundStyle(accent).lineLimit(1).minimumScaleFactor(0.72)
+                Text(verbatim: title.isEmpty ? span.replacingOccurrences(of: "-", with: ".") : title)
                     .font(.system(size: 25, weight: .black, design: .rounded))
-                    .tracking(-0.6).minimumScaleFactor(0.52).lineLimit(2)
+                    .tracking(-0.6).minimumScaleFactor(0.52).lineLimit(title.isEmpty ? 1 : 2)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if film {
                 HStack(spacing: 3) {
@@ -239,12 +253,15 @@ private struct RecapPrint: View {
         let angle = (i.isMultiple(of: 2) ? -1.0 : 1) * (rect.width > 200 ? 1.2 : 2.3)
         return VStack(spacing: 0) {
             photo
-            HStack {
+            HStack(spacing: 3) {
                 Text(verbatim: times[i])
+                    .lineLimit(1).minimumScaleFactor(0.65)
                     .foregroundStyle(film ? accent : Theme.teal)
-                Spacer()
-                Text(verbatim: film ? "▶ 0\(i + 1)A" : "0\(i + 1)")
-                    .foregroundStyle(film ? ink : accent)
+                Spacer(minLength: 0)
+                if endDate == nil || photo.size.width >= 160 {
+                    Text(verbatim: film ? "▶ 0\(i + 1)A" : "0\(i + 1)")
+                        .foregroundStyle(film ? ink : accent)
+                }
             }
             .font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(0.7)
             .padding(.horizontal, 5).frame(width: photo.size.width, height: 24)

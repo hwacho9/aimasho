@@ -106,6 +106,20 @@ try {
   assert.equal(sent.length, 1);
   assert.ok(!(await deletedJob.get()).exists);
   console.log("PASS deleted photo does not cause a stale notification");
+
+  const modern = await register(receiver, "dd");
+  await modern.update({ multiDay: true });
+  const nextDayJob = ref("sharedDiaryActivity", id + "-5");
+  await nextDayJob.create({ ...photoAlert, created: Timestamp.now() });
+  // The photo changed days between the original upload and push delivery.
+  await album.update({ photos: [{ id: photoID, uid: author, minute: 32, dayOffset: 1 }] });
+  sent.length = 0;
+  await sendDiaryActivity.run({ data: await nextDayJob.get() });
+  assert.deepEqual(sent.map(item => item.path), ["/3/device/" + "dd".repeat(32)]);
+  assert.equal(sent[0].data.dayOffset, 1);
+  assert.equal(sent[0].data.hour, 0);
+  assert.ok(!(await nextDayJob.get()).exists);
+  console.log("PASS Retimed photo push uses its live day and reaches only compatible devices");
 } finally {
   await Promise.all(refs.map(doc => doc.delete()));
   await deleteApp(app);

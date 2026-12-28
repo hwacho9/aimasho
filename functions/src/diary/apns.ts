@@ -3,7 +3,7 @@ import { connect } from "node:http2";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { hash, type StoredAlbum } from "./domain.js";
-import { activityForPhoto, activityPayload, type DiaryActivity, type DiaryDevice } from "./activity.js";
+import { activityForPhoto, activityPayload, canReceiveActivity, type DiaryActivity, type DiaryDevice } from "./activity.js";
 
 type Key = { keyID: string; teamID: string; privateKey: string };
 type Environment = DiaryDevice["environment"];
@@ -96,7 +96,7 @@ export const sendDiaryActivity = onDocumentCreated({
   const pending: string[] = [];
   await Promise.all(job.devices.map(async doc => {
     const device = doc.data() as DiaryDevice & { updatedAt: Timestamp };
-    if (device.updatedAt.toMillis() > job.created.toMillis()) return;
+    if (!canReceiveActivity(device, job.alert, job.created)) return;
     const result = seconds() - device.updatedAt.seconds > 90 * 86400
       ? "unregister" : await deliver(device, job.alert, ref.id);
     if (result === "retry") pending.push(doc.id);

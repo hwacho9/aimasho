@@ -3,6 +3,44 @@ import MapKit
 import PhotosUI
 import SwiftUI
 
+/// A photo's date and wall clock are independent of the device's current time zone.
+struct PhotoTimestampPicker: View {
+    let lang: Language
+    @Binding var day: Date
+    @Binding var minute: Int
+    let identifier: String
+    let onEdit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            DatePicker(lang("촬영 날짜", "撮影日", "Date taken"), selection: Binding(
+                get: { day },
+                set: {
+                    let value = DiaryTimeline.day(of: $0, in: .gmt)
+                    guard value != day else { return }
+                    onEdit()
+                    day = value
+                }
+            ), displayedComponents: .date)
+            .accessibilityIdentifier(identifier + ".day")
+            DatePicker(lang("촬영 시각", "撮影時刻", "Time taken"), selection: Binding(
+                get: { Date(timeIntervalSinceReferenceDate: Double(minute * 60)) },
+                set: {
+                    let value = (Int($0.timeIntervalSinceReferenceDate / 60) % 1440 + 1440) % 1440
+                    guard value != minute else { return }
+                    onEdit()
+                    minute = value
+                }
+            ), displayedComponents: .hourAndMinute)
+            .accessibilityIdentifier(identifier + ".clock")
+        }
+        .labelsHidden()
+        .datePickerStyle(.compact)
+        .environment(\.locale, lang.locale)
+        .environment(\.timeZone, .gmt)
+    }
+}
+
 private struct Choice: Identifiable, Sendable {
     enum Origin: Sendable {
         case sample(String)
@@ -12,6 +50,7 @@ private struct Choice: Identifiable, Sendable {
     let id = UUID()
     let origin: Origin
     var minute: Int
+    var day: Date
     var crop = PhotoCrop()
     var cropped: PreparedPhoto?
     // nil is untouched. An explicitly cleared name stays empty on a later batch lookup.
@@ -27,7 +66,7 @@ private struct Choice: Identifiable, Sendable {
     }
 
     var needsTime: Bool {
-        if case .imported(let photo) = origin { return photo.minute == nil }
+        if case .imported(let photo) = origin { return photo.minute == nil || photo.captureDay == nil }
         return false
     }
 
@@ -59,6 +98,7 @@ struct PhotoInputView: View {
     let lang: Language
     let people: [Int]
     let defaultMinute: Int
+    let defaultDay: Date
     let destination: String
     var remainingSharedSlots: Int? = nil
     let onAdd: ([PhotoDraft]) -> Void
@@ -91,9 +131,9 @@ struct PhotoInputView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Label(destination, systemImage: "book.closed")
                         .font(.headline).lineLimit(2)
-                    Text(lang("사진은 촬영 시간대별로 모여요. 시간을 눌러 수정할 수 있어요.",
-                              "写真は撮影した時間帯ごとにまとまります。時刻はタップして変更できます。",
-                              "Photos are grouped by the hour they were taken. Tap a time to change it."))
+                    Text(lang("사진은 촬영 날짜와 시간대별로 모여요. 날짜나 시간을 눌러 수정할 수 있어요.",
+                              "写真は撮影日と時間帯ごとにまとまります。日付や時刻をタップして変更できます。",
+                              "Photos are grouped by day and hour. Tap a date or time to change it."))
                         .font(.subheadline).foregroundStyle(Theme.muted)
                     if let remainingSharedSlots {
                         Label(lang("참여자 모두에게 보여요 · \(remainingSharedSlots)장 더 추가 가능",
@@ -261,7 +301,7 @@ struct PhotoInputView: View {
                         if let index {
                             selected.remove(at: index)
                         } else {
-                            selected.append(Choice(origin: .sample(sample.name), minute: sample.minute))
+                            selected.append(Choice(origin: .sample(sample.name), minute: sample.minute, day: defaultDay))
                         }
                     } label: {
                         tile(PhotoFiles.preview(sample.name))
@@ -330,13 +370,6 @@ struct PhotoInputView: View {
                     .accessibilityIdentifier("photo.crop")
                     .accessibilityValue(photo.cropped == nil ? lang("원본", "オリジナル", "Original") : lang("편집됨", "編集済み", "Edited"))
                     Spacer(minLength: 0)
-                    DatePicker(
-                        lang("촬영 시각", "撮影時刻", "Time taken"),
-                        selection: timeBinding($photo.minute), displayedComponents: .hourAndMinute
-                    )
-                    .labelsHidden()
-                    .tint(photo.needsTime ? Theme.coral : Theme.teal)
-                    .environment(\.timeZone, .gmt)
                     Button {
                         DiaryAnalytics.shared.action(.photoImportDeselect)
                         let id = photo.id
@@ -350,6 +383,10 @@ struct PhotoInputView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(lang("선택 해제", "選択を解除", "Deselect"))
                 }
+                PhotoTimestampPicker(lang: lang, day: $photo.day, minute: $photo.minute, identifier: "photo.import") {
+                    DiaryAnalytics.shared.action(.photoImportTimeChanged)
+                }
+                .tint(photo.needsTime ? Theme.coral : Theme.teal)
                 DiaryPlaceField(lang: lang, place: $photo.placeName, shared: remainingSharedSlots != nil)
                     .font(.subheadline).padding(.leading, 4)
                     .accessibilityIdentifier("photo.place")
@@ -358,9 +395,9 @@ struct PhotoInputView: View {
             .disabled(lookupID != nil)
             if selected.contains(where: \.needsTime) {
                 Text(lang(
-                    "촬영 시각이 없어서 현재 페이지 시각을 넣었어요. 시간을 눌러 조정하세요.",
-                    "撮影時刻が不明のため、今のページの時刻を入れました。タップして調整できます。",
-                    "For photos without a timestamp, we used the time on this page. Tap the time to adjust it."
+                    "촬영 정보가 없는 사진에 기본값을 넣었어요. 날짜와 시간을 확인해 주세요.",
+                    "撮影情報のない写真には仮の日時を入れました。日付と時刻をご確認ください。",
+                    "Some photos had missing timestamps. Check their suggested dates and times."
                 ))
                 .font(.caption)
                 .foregroundStyle(Theme.muted)
@@ -436,19 +473,6 @@ struct PhotoInputView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    // Treat time as minutes from midnight on a fixed UTC day, independent of DST.
-    private func timeBinding(_ minute: Binding<Int>) -> Binding<Date> {
-        Binding(
-            get: { Date(timeIntervalSinceReferenceDate: TimeInterval(minute.wrappedValue * 60)) },
-            set: {
-                let value = (Int($0.timeIntervalSinceReferenceDate / 60) % 1440 + 1440) % 1440
-                guard minute.wrappedValue != value else { return }
-                DiaryAnalytics.shared.action(.photoImportTimeChanged)
-                minute.wrappedValue = value
-            }
-        )
-    }
-
     private func load(_ batch: [PhotosPickerItem]) async {
         problem = nil
         unresolved = false
@@ -464,7 +488,8 @@ struct PhotoInputView: View {
                     try PhotoFiles.prepare(data, includePlaceHint: true)
                 }.value
                 try Task.checkCancellation()
-                selected.append(Choice(origin: .imported(photo), minute: photo.minute ?? defaultMinute))
+                selected.append(Choice(origin: .imported(photo), minute: photo.minute ?? defaultMinute,
+                                       day: photo.captureDay ?? defaultDay))
             } catch {
                 if Task.isCancelled { return }
                 if problem == nil { DiaryAnalytics.shared.action(.photoImportReadFailed) }
@@ -538,7 +563,7 @@ struct PhotoInputView: View {
                     }
                 }
                 saved.append(PhotoDraft(source: source, minute: choice.minute, person: person,
-                                        place: DiaryPlace.normalized(choice.place)))
+                                        place: DiaryPlace.normalized(choice.place), day: choice.day))
             }
             return saved
         } catch {

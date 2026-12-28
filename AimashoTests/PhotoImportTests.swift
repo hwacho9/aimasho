@@ -5,6 +5,21 @@ import XCTest
 @testable import Aimasho
 
 final class PhotoImportTests: XCTestCase {
+    func testCropKeepsCameraCalendarDayEvenAfterRemovingOriginalMetadata() throws {
+        let data = try jpeg(properties: [
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifDateTimeOriginal: "2026:12:29 00:32:05",
+                kCGImagePropertyExifOffsetTimeOriginal: "+09:00"
+            ]
+        ])
+        let photo = try PhotoFiles.prepare(data)
+        let cropped = try PhotoFiles.cropped(photo, using: PhotoCrop(aspect: .square))
+        XCTAssertEqual(cropped.minute, 32)
+        XCTAssertEqual(try XCTUnwrap(cropped.captureDay), ISO8601DateFormatter().date(from: "2026-12-29T00:00:00Z"))
+        XCTAssertNil(try PhotoFiles.prepare(cropped.jpeg).captureDay)
+        XCTAssertNil(try PhotoFiles.prepare(jpeg()).captureDay)
+    }
+
     func testSelectedPhotoProvidesOnlyARoundedLocationHintAndKeepsItThroughCrop() throws {
         let input = try jpeg(width: 260, height: 160, properties: [
             kCGImagePropertyGPSDictionary: [

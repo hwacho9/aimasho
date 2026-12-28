@@ -1,5 +1,5 @@
 import { getFirestore, Timestamp, type Transaction } from "firebase-admin/firestore";
-import { DiaryError, hash, type Snapshot } from "./domain.js";
+import { dayField, DiaryError, hash, hourKey, type Snapshot } from "./domain.js";
 
 const alerts = {
   ko: {
@@ -41,7 +41,7 @@ export function deviceCommand(input: unknown): Registration {
 
 // Neither registration nor opt-out accepts a recipient ID. The random installation ID
 // survives APNs token changes. The same device can only be attached to one account.
-export async function registerDevice(uid: string, { installation, device }: Registration) {
+export async function registerDevice(uid: string, { installation, device }: Registration, multiDay: boolean) {
   const db = getFirestore();
   const devices = db.collection("sharedDiaryDevices");
   const ref = devices.doc(hash(installation));
@@ -58,19 +58,19 @@ export async function registerDevice(uid: string, { installation, device }: Regi
     for (const [i, doc] of keep.entries()) {
       if (i >= 7 || doc.get("token") === device.token) tx.delete(doc.ref);
     }
-    tx.set(ref, { ...device, owner, updatedAt: Timestamp.now() });
+    tx.set(ref, { ...device, owner, updatedAt: Timestamp.now(), ...(multiDay ? { multiDay: true } : {}) });
   });
   return { registered: device !== null };
 }
 
 export function activityForEdit(book: Snapshot, uid: string, next: Scene) {
-  const previous = book.scenes.find(item => item.hour === next.hour);
+  const previous = book.scenes.find(item => hourKey(item) === hourKey(next));
   const note = next.notes.find(item => item.uid === uid && !previous?.notes.some(old => old.id === item.id));
   const sticker = next.stickers.some(item => !previous?.stickers.some(old => old.id === item.id));
   if (!note && !sticker) return;
   const recipients = book.members.filter(m => m.uid !== uid).map(m => hash(m.uid));
   if (!recipients.length) return;
-  return { diaryID: book.id, hour: next.hour, page: note?.page ?? 0, recipients,
+  return { diaryID: book.id, ...dayField(next.dayOffset), hour: next.hour, page: note?.page ?? 0, recipients,
     kind: note ? (sticker ? "both" : "note") : "sticker" } as const;
 }
 
@@ -80,17 +80,25 @@ export function activityForPhoto(book: Snapshot, photoID: string, recipients: st
   if (!recipients.length) return;
   const photo = book.photos.find(item => item.id === photoID);
   if (!photo) return;
-  const hour = Math.floor(photo.minute / 60);
-  const order = book.scenes.find(scene => scene.hour === hour)?.photoOrder ?? [];
+  const key = hourKey(photo);
+  const order = book.scenes.find(scene => hourKey(scene) === key)?.photoOrder ?? [];
   const arranged = new Set(order);
-  const remaining = book.photos.filter(item => Math.floor(item.minute / 60) === hour && !arranged.has(item.id));
+  const remaining = book.photos.filter(item => hourKey(item) === key && !arranged.has(item.id));
   const index = arranged.has(photoID) ? order.indexOf(photoID) :
     order.length + remaining.findIndex(item => item.id === photoID);
-  return { diaryID: book.id, photoID, hour, page: Math.floor(index / 4), recipients, kind: "photo" } as const;
+  return { diaryID: book.id, photoID, ...dayField(photo.dayOffset), hour: Math.floor(photo.minute / 60),
+    page: Math.floor(index / 4), recipients, kind: "photo" } as const;
 }
 
 export type EditActivity = NonNullable<ReturnType<typeof activityForEdit>>;
 export type DiaryActivity = EditActivity | NonNullable<ReturnType<typeof activityForPhoto>>;
+
+// The same account can have both old and new installations. An older one
+// would silently navigate to the base day's page for another day's comment.
+export function canReceiveActivity(device: { updatedAt: Timestamp; multiDay?: boolean },
+  event: DiaryActivity, created: Timestamp) {
+  return device.updatedAt.toMillis() <= created.toMillis() && (!event.dayOffset || device.multiDay === true);
+}
 
 export function queueDiaryActivity(tx: Transaction, event: DiaryActivity, revision: number) {
   // Write alongside the validated revision. Never call APNs in a retried transaction.
@@ -102,7 +110,7 @@ export function activityPayload(event: DiaryActivity, language: DiaryDevice["loc
   const copy = alerts[language] ?? alerts.ja;
   return {
     aps: { alert: { title: copy.title, body: copy[event.kind] }, sound: "default", "thread-id": event.diaryID },
-    diaryID: event.diaryID, hour: event.hour, page: event.page,
+    diaryID: event.diaryID, ...dayField(event.dayOffset), hour: event.hour, page: event.page,
     ...(event.kind === "photo" ? { photoID: event.photoID } : {}),
   };
 }

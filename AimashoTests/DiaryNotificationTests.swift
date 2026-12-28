@@ -206,6 +206,31 @@ final class DiaryNotificationTests: XCTestCase {
         XCTAssertTrue(restored.isUnread(last[0]))
     }
 
+    func testDiaryAlertOpensRequestedDayWithoutConflatingTheSameHour() throws {
+        let book = DiaryBook(title: "Trip", date: Date(), people: [0])
+        var data: [AnyHashable: Any] = ["diaryID": book.id.uuidString, "hour": 0, "page": 0, "dayOffset": 1]
+        XCTAssertEqual(try XCTUnwrap(DiaryAlertRoute(data)).position(in: book), DiaryPagePosition(hour: 24, pair: 0))
+        data["dayOffset"] = -1
+        XCTAssertEqual(try XCTUnwrap(DiaryAlertRoute(data)).position(in: book), DiaryPagePosition(hour: -24, pair: 0))
+        data["dayOffset"] = Int.max
+        XCTAssertNil(DiaryAlertRoute(data))
+        data["dayOffset"] = "1"
+        XCTAssertNil(DiaryAlertRoute(data))
+    }
+
+    func testFeedOpensTheDayOfTheNoteAndRejectsMalformedOffsets() async throws {
+        let reply = #"{"items":[{"id":"second","diaryID":"\#(UUID())","kind":"note","createdAt":45,"title":"Trip","person":"Ren","hour":0,"dayOffset":1,"page":0}]}"#
+        let http = ActivityHTTP([reply, reply.replacingOccurrences(of: #""dayOffset":1"#, with: #""dayOffset":3652059"#)])
+        let backend = try XCTUnwrap(DiaryBackend.production(apiKey: "test-only-api-key"))
+        let client = FirebaseDiaryService(backend: backend, credentials: ActivityCredentials(), http: http)
+        let items = try await client.activity(uid: "me")
+        XCTAssertEqual(items.first?.hourKey, 24)
+        do {
+            _ = try await client.activity(uid: "me")
+            XCTFail("Out-of-range diary date")
+        } catch DiaryServiceError.invalidResponse {}
+    }
+
     func testNotificationOnlyAcceptsDiaryRoutesInBounds() {
         let id = UUID()
         var data: [AnyHashable: Any] = ["diaryID": id.uuidString, "hour": 15, "page": 2]

@@ -6,7 +6,8 @@ import { onRequest } from "firebase-functions/v2/https";
 import { activeInvitations, invitationRecord, type InvitationRecord } from "./invitations.js";
 import { activityHistory, recordEdit, recordInvitations, recordPhoto, recordResponse } from "./history.js";
 import {
-  albumDeletion, command, DiaryError, editScene, hash, prunePhotoOrder, requireMember, retimePhoto, updateAlbum,
+  albumDeletion, chronologicalPhotos, command, dayField, DiaryError, editScene, hash, legacySnapshot,
+  prunePhotoOrder, requireMember, retimePhoto, updateAlbum,
   type Command, type Snapshot, type StoredAlbum,
 } from "./domain.js";
 
@@ -189,13 +190,26 @@ async function purge(query: Query, batchSize: number) {
   }
 }
 
-async function deleteAlbum(uid: string, request: Extract<Command, { action: "deleteAlbum" }>) {
+function hasOtherDays(book: Snapshot) {
+  return book.photos.some(photo => photo.dayOffset) || book.scenes.some(scene => scene.dayOffset);
+}
+
+// Older versions delete the local original when their own upload disappears
+// from a snapshot. Keep that cache intact until the device can see every day.
+function requireSafeLegacyView(book: Snapshot, uid: string) {
+  if (book.photos.some(photo => photo.uid === uid && photo.dayOffset)) {
+    throw new DiaryError(409, "update-required");
+  }
+}
+
+async function deleteAlbum(uid: string, request: Extract<Command, { action: "deleteAlbum" }>, multiDay: boolean) {
   const db = getFirestore();
   const ref = books().doc(request.id);
   await db.runTransaction(async tx => {
     const book = (await tx.get(ref)).data() as StoredAlbum | undefined;
     const deletion = albumDeletion(book, uid, request.revision);
     if (!deletion) return;
+    if (!multiDay && book && !("deleted" in book) && hasOtherDays(book)) throw new DiaryError(409, "conflict");
     const profiles = deletion.members.filter(id => /^[A-Za-z0-9_-]{1,128}$/.test(id))
       .map(id => db.collection("users").doc(id));
     if (profiles.length) {
@@ -218,7 +232,10 @@ async function deleteAlbum(uid: string, request: Extract<Command, { action: "del
 
 // The SDK retries the transaction on contention. Never update a photo document separately
 // from its manifest entry, or modify invitations separately from membership.
-async function change(uid: string, request: Exclude<Command, AvatarCommand | { action: "preview" | "join" | "read" | "deleteAlbum" | "inbox" | "activity" }>) {
+async function change(uid: string, request: Exclude<Command, AvatarCommand | { action: "preview" | "join" | "read" | "deleteAlbum" | "inbox" | "activity" }>,
+  multiDay: boolean) {
+  if (!multiDay && ((request.action === "edit" && request.scene.dayOffset) ||
+      (("dayOffset" in request) && request.dayOffset))) throw new DiaryError(400, "invalid");
   const ref = books().doc(request.id);
   return getFirestore().runTransaction(async tx => {
     const book = (await tx.get(ref)).data() as StoredAlbum | undefined;
@@ -235,11 +252,23 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
       return joinBook(tx, uid, book, request);
     }
     requireMember(book, uid);
+    if (!multiDay) {
+      if ("photoID" in request && book.photos.some(photo => photo.id === request.photoID && photo.dayOffset)) {
+        throw missing();
+      }
+      if ((request.action === "invite" || request.action === "inviteFriends") && hasOtherDays(book)) {
+        throw new DiaryError(409, "update-required");
+      }
+      if (request.action !== "pending" && request.action !== "image") requireSafeLegacyView(book, uid);
+    }
     if (request.action === "create") {
       if (book.owner !== uid) throw forbidden();
       return book;
     }
     if (request.action === "updateAlbum") {
+      if (!multiDay && hasOtherDays(book) && (book.date !== request.date || book.dayZone !== request.dayZone)) {
+        throw new DiaryError(409, "conflict");
+      }
       return updateAlbum(book, uid, request) ? save(tx, ref, book) : book;
     }
     if (request.action === "inviteFriends") {
@@ -291,11 +320,11 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
       case "add": {
         if (photo) return book;
         if (book.photos.length >= 200) throw limit();
-        const recipients = await recordPhoto(tx, book, uid, request.photoID);
+        const recipients = await recordPhoto(tx, book, uid, request.photoID, request.dayOffset);
         tx.create(image, { jpeg: request.jpeg });
-        book.photos.push({ id: request.photoID, minute: request.minute, uid,
+        book.photos.push({ id: request.photoID, ...dayField(request.dayOffset), minute: request.minute, uid,
           ...(request.place ? { place: request.place } : {}) });
-        book.photos.sort((a, b) => a.minute - b.minute);
+        book.photos.sort(chronologicalPhotos);
         const event = activityForPhoto(book, request.photoID, recipients);
         if (event) queueDiaryActivity(tx, event, book.revision + 1);
         return save(tx, ref, book);
@@ -311,7 +340,7 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
         book.photos = book.photos.filter(item => item.id !== request.photoID);
         break;
     }
-    book.photos.sort((a, b) => a.minute - b.minute);
+    book.photos.sort(chronologicalPhotos);
     return save(tx, ref, book);
   });
 }
@@ -359,17 +388,22 @@ export const sharedDiary = onRequest(
       if (!request.is("application/json")) throw new DiaryError(415, "content-type");
       if (request.rawBody.length > 2_000_000) throw new DiaryError(413, "too-large");
       const uid = await authenticate(request.get("authorization"));
+      const multiDay = request.get("X-Diary-Multi-Day") === "1";
       const input = request.body?.action === "notifications" ? deviceCommand(request.body) : command(request.body);
       await checkQuota(uid, input.action);
-      const result = input.action === "notifications" ? await registerDevice(uid, input)
+      const result = input.action === "notifications" ? await registerDevice(uid, input, multiDay)
         : input.action === "read" ? await read(uid, input, abort.signal)
         : input.action === "inbox" ? await inbox(uid)
-        : input.action === "activity" ? await activityHistory(uid)
-        : input.action === "deleteAlbum" ? await deleteAlbum(uid, input)
+        : input.action === "activity" ? await activityHistory(uid, multiDay)
+        : input.action === "deleteAlbum" ? await deleteAlbum(uid, input, multiDay)
         : input.action === "join" || input.action === "preview" ? await useInvite(uid, input)
         : input.action === "avatar" || input.action === "setAvatar" || input.action === "avatars" ? await profileIcons(uid, input)
-        : await change(uid, input);
-      if (!abort.signal.aborted) response.json(result);
+        : await change(uid, input, multiDay);
+      if (abort.signal.aborted) return;
+      if (!multiDay && "scenes" in result) {
+        requireSafeLegacyView(result, uid);
+        response.json(legacySnapshot(result));
+      } else response.json(result);
     } catch (err) {
       if (abort.signal.aborted) return;
       if (err instanceof DiaryError) response.status(err.status).json({ error: err.message });

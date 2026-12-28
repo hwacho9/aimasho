@@ -91,6 +91,14 @@ Only pairs with saved registered profiles are counted. A pair has at most one co
 
 Participants call `getMeetupMemories` with `{ "meetupId" }` to read up to 100 notes, newest updates first. Registered participants who have not declined a completed meetup may call `saveMeetupMemory` with `{ "meetupId", "body" }` to create or replace their own text note (up to 280 characters). `deleteMeetupMemory` takes `{ "meetupId" }` and deletes only the caller's note. These functions do not store photos.
 
+## DiaryRoll photo dates
+
+Build 15 sends `X-Diary-Multi-Day: 1` on every `sharedDiary` request, including device registration. Photos, scenes, activity items and push routes can include `dayOffset`, a signed calendar-day difference from the diary start date. An absent day means zero. The clock fields remain `minute` (0–1439) and `hour` (0–23). Scene identity is the pair of day and hour.
+
+Use `dayOffset` on `add` and on the scene in `edit`. For `retime`, send the minute and omit the day to preserve it, or explicitly send zero to return to the start date. Photos are ordered by day and then minute. Placement, notes, stickers and page names belong to a particular day and hour.
+
+Without the header, clients receive the start date's content. If a filtered response would hide the caller's uploads, the server returns 409 to preserve local originals. Older clients cannot change a multi-day album's date, delete it or issue new invitations to content they cannot see. Update all devices before editing dates. Devices registered with `multiDay: true` can receive pushes for additional days.
+
 ## DiaryRoll place names
 
 The [`sharedDiary` endpoint](../functions/src/diary/service.ts) extends the diary's existing `place` field with independent photo and page names. These fields are supported in production for build 14. Each name fits on one line, with at most 80 graphemes after trimming and 512 UTF-8 bytes before trimming. The API accepts names only.

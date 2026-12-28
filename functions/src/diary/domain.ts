@@ -22,6 +22,26 @@ function integer(value: unknown, min: number, max: number) {
   return value;
 }
 
+// Calendar days relative to the diary's date, never elapsed 24-hour periods.
+// The largest difference between two days in Gregorian years 1 through 9999.
+function optionalDay(value: unknown): { dayOffset?: number } {
+  return value === undefined ? {} : { dayOffset: integer(value, -3_652_058, 3_652_058) };
+}
+
+// Keep original one-day documents and notification payloads unchanged.
+export function dayField(dayOffset?: number) {
+  return dayOffset ? { dayOffset } : {};
+}
+
+type DatedMinute = { minute: number; dayOffset?: number };
+export function chronologicalPhotos(a: DatedMinute, b: DatedMinute) {
+  return (a.dayOffset ?? 0) - (b.dayOffset ?? 0) || a.minute - b.minute;
+}
+
+export function hourKey(item: DatedMinute | { hour: number; dayOffset?: number }) {
+  return (item.dayOffset ?? 0) * 24 + ("hour" in item ? item.hour : Math.floor(item.minute / 60));
+}
+
 function uuid(value: unknown) {
   requireValid(typeof value === "string" && /^[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}$/.test(value));
   return value;
@@ -105,9 +125,9 @@ function orderedPhotos(value: unknown) {
 }
 
 function scene(value: unknown) {
-  const { hour, title, notes, stickers, photoOrder, pagePlaces } = fields(value,
-    ["hour", "title", "notes", "stickers", "photoOrder", "pagePlaces"]);
-  return { hour: integer(hour, 0, 23), title: text(title, 60, true),
+  const { hour, dayOffset, title, notes, stickers, photoOrder, pagePlaces } = fields(value,
+    ["hour", "dayOffset", "title", "notes", "stickers", "photoOrder", "pagePlaces"]);
+  return { hour: integer(hour, 0, 23), ...optionalDay(dayOffset), title: text(title, 60, true),
     notes: items(notes, note), stickers: items(stickers, sticker),
     ...(pagePlaces === undefined ? {} : { pagePlaces: pagePlaceNames(pagePlaces) }),
     ...(photoOrder === undefined ? {} : { photoOrder: orderedPhotos(photoOrder) }) };
@@ -231,13 +251,14 @@ export function command(input: unknown) {
     case "remove":
       return { action, id, photoID: uuid(read("id", "photoID").photoID) } as const;
     case "add": {
-      const { photoID, minute, jpeg: data, place } = read("id", "photoID", "minute", "jpeg", "place");
+      const { photoID, minute, dayOffset, jpeg: data, place } = read("id", "photoID", "minute", "dayOffset", "jpeg", "place");
       return { action, id, photoID: uuid(photoID), minute: integer(minute, 0, 1439),
-        ...optionalPlace(place), jpeg: jpeg(data) } as const;
+        ...optionalDay(dayOffset), ...optionalPlace(place), jpeg: jpeg(data) } as const;
     }
     case "retime": {
-      const { photoID, minute, place } = read("id", "photoID", "minute", "place");
-      return { action, id, photoID: uuid(photoID), minute: integer(minute, 0, 1439), ...optionalPlace(place) } as const;
+      const { photoID, minute, dayOffset, place } = read("id", "photoID", "minute", "dayOffset", "place");
+      return { action, id, photoID: uuid(photoID), minute: integer(minute, 0, 1439),
+        ...optionalDay(dayOffset), ...optionalPlace(place) } as const;
     }
     case "edit": {
       const { revision, scene: value } = read("id", "revision", "scene");
@@ -251,11 +272,18 @@ export type Command = ReturnType<typeof command>;
 export type Snapshot = {
   id: string; title: string; date: number; dayZone: string; place?: string; owner: string; revision: number;
   members: { uid: string; name: string }[];
-  photos: { id: string; minute: number; uid: string; place?: string }[];
+  photos: { id: string; minute: number; dayOffset?: number; uid: string; place?: string }[];
   scenes: ReturnType<typeof scene>[];
 };
 
 export type StoredAlbum = Snapshot | { deleted: true; ownerHash: string; memberHashes: string[] };
+
+// Build 14 indexes scenes by hour alone. Project only the response, never
+// the manifest used by a transaction or returned to a day-aware client.
+export function legacySnapshot(book: Snapshot): Snapshot {
+  return { ...book, photos: book.photos.filter(photo => !photo.dayOffset),
+    scenes: book.scenes.filter(page => !page.dayOffset) };
+}
 
 export function requireMember(book: StoredAlbum | undefined, uid: string): asserts book is Snapshot {
   if (book && "deleted" in book) {
@@ -304,7 +332,7 @@ function hasContent(page: Snapshot["scenes"][number]) {
 
 // A photo leaving its hour must also leave that hour's layout in the same write.
 export function prunePhotoOrder(book: Snapshot, photo: Snapshot["photos"][number]) {
-  const page = book.scenes.find(item => item.hour === Math.floor(photo.minute / 60));
+  const page = book.scenes.find(item => hourKey(item) === hourKey(photo));
   if (!page?.photoOrder) return;
   page.photoOrder = page.photoOrder.filter(id => id !== photo.id);
   if (page.photoOrder.length < 2) delete page.photoOrder;
@@ -315,9 +343,12 @@ export function prunePhotoOrder(book: Snapshot, photo: Snapshot["photos"][number
 // page names separately when a layout change also moves or removes a page.
 export function retimePhoto(book: Snapshot, photo: Snapshot["photos"][number], change: Extract<Command, { action: "retime" }>) {
   const placeChanged = updatePlace(photo, change.place);
-  if (photo.minute === change.minute) return placeChanged;
-  if (Math.floor(photo.minute / 60) !== Math.floor(change.minute / 60)) prunePhotoOrder(book, photo);
+  const dayOffset = change.dayOffset ?? photo.dayOffset ?? 0;
+  if (photo.minute === change.minute && (photo.dayOffset ?? 0) === dayOffset) return placeChanged;
+  if (hourKey(photo) !== hourKey({ minute: change.minute, dayOffset })) prunePhotoOrder(book, photo);
   photo.minute = change.minute;
+  if (dayOffset) photo.dayOffset = dayOffset;
+  else delete photo.dayOffset;
   return true;
 }
 
@@ -326,13 +357,15 @@ export function retimePhoto(book: Snapshot, photo: Snapshot["photos"][number], c
 export function editScene(book: Snapshot, uid: string, edit: Extract<Command, { action: "edit" }>) {
   if (book.revision !== edit.revision) throw new DiaryError(409, "conflict");
   const next = { ...edit.scene };
-  const previous = book.scenes.find(page => page.hour === next.hour);
+  if (!next.dayOffset) delete next.dayOffset;
+  const key = hourKey(next);
+  const previous = book.scenes.find(page => hourKey(page) === key);
   // Omitted by legacy clients. An explicit map replaces the entire hour,
   // including an empty map when the last page name is removed.
   if (next.pagePlaces === undefined && previous?.pagePlaces) next.pagePlaces = previous.pagePlaces;
   if (next.pagePlaces && !Object.keys(next.pagePlaces).length) delete next.pagePlaces;
   if (next.photoOrder) {
-    const available = new Set(book.photos.filter(photo => Math.floor(photo.minute / 60) === next.hour).map(photo => photo.id));
+    const available = new Set(book.photos.filter(photo => hourKey(photo) === key).map(photo => photo.id));
     requireValid(next.photoOrder.every(id => available.has(id)));
   } else if (previous?.photoOrder) {
     // Older clients omit layout data when editing a title, sticker or note.
@@ -346,7 +379,7 @@ export function editScene(book: Snapshot, uid: string, edit: Extract<Command, { 
     note.page !== after[i].page || note.x !== after[i].x || note.y !== after[i].y)) {
     throw new DiaryError(403, "forbidden");
   }
-  const pages = book.scenes.filter(page => page.hour !== next.hour);
+  const pages = book.scenes.filter(page => page !== previous);
   if (hasContent(next)) pages.push(next);
-  book.scenes = pages.sort((a, b) => a.hour - b.hour);
+  book.scenes = pages.sort((a, b) => hourKey(a) - hourKey(b));
 }

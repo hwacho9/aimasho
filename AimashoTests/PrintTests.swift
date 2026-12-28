@@ -53,6 +53,65 @@ final class PrintTests: XCTestCase {
     }
 
     @MainActor
+    func testMidnightPhotosKeepTheirDaysAndUseOnlyTheLastDaysCaption() async throws {
+        let stamp = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-27T15:57:00Z"))
+        var book = DiaryBook(title: "Night", date: stamp, people: [0], dayZone: "Asia/Tokyo")
+        let first = DiaryPhoto(source: "beach", minute: 57, person: 0)
+        let second = DiaryPhoto(source: "window", minute: 58, person: 0)
+        let next = DiaryPhoto(source: "soda", minute: 32, person: 0, dayOffset: 1)
+        book.add([next, first, second])
+        book.edit(first.hourKey) { $0.notes = [DiaryNote(person: 0, body: "Yesterday")] }
+        book.edit(next.hourKey) { $0.notes = [DiaryNote(person: 0, body: "Today")] }
+
+        let page = PrintRecipe.page(lang: .ko, book: book, hour: next.hourKey)
+        XCTAssertEqual(page.times, ["00:32"])
+        let output = await page.render()
+        XCTAssertEqual(output?.filename, "DiaryRoll-2026-12-29-0032")
+
+        var selection = StorySelection(book: book)
+        XCTAssertEqual(selection.pictures(in: book).map(\.id), [first.id, second.id, next.id])
+        let recap = PrintRecipe.recap(book: book, frame: .paper, includeNote: true)
+        XCTAssertEqual(recap.times, ["12.28 00:57", "12.28 00:58", "12.29 00:32"])
+        let mixedOutput = await recap.render()
+        XCTAssertEqual(mixedOutput?.filename, "DiaryRoll-2026-12-28_2026-12-29-recap")
+        book.edit(first.hourKey) { $0.notes[0].body = "Old note" }
+        XCTAssertEqual(recap, PrintRecipe.recap(book: book, frame: .paper, includeNote: true))
+        book.edit(next.hourKey) { $0.notes[0].body = "New note" }
+        XCTAssertNotEqual(recap, PrintRecipe.recap(book: book, frame: .paper, includeNote: true))
+
+        selection.toggle(first.id)
+        selection.toggle(second.id)
+        let single = PrintRecipe.recap(book: book, frame: .paper, selection: selection)
+        XCTAssertEqual(single.times, ["00:32"])
+        let singleOutput = await single.render()
+        XCTAssertEqual(singleOutput?.filename, "DiaryRoll-2026-12-29-recap")
+    }
+
+    func testYearBoundaryLabelsUseTheCameraDayOnTheStripAndInTheRecap() throws {
+        let stamp = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-01T07:59:00Z"))
+        var book = DiaryBook(title: "LA", date: stamp, people: [0], dayZone: "America/Los_Angeles")
+        book.add([DiaryPhoto(source: "soda", minute: 1439, person: 0),
+                  DiaryPhoto(source: "beach", minute: 0, person: 0, dayOffset: 1)])
+        XCTAssertEqual(book.pageDayStamp(at: 23, lang: .ko), "2026.12.31")
+        XCTAssertEqual(book.pageDayStamp(at: 24, lang: .ja, compact: true), "01.01")
+        XCTAssertEqual(PrintRecipe.recap(book: book, frame: .film).times, ["2026.12.31 23:59", "2027.01.01 00:00"])
+    }
+
+    func testChooseThreeMomentsSpansMidnightAndIncludesTheClosestMiddlePhoto() {
+        var book = DiaryBook(title: "Walk", date: Date(), people: [0])
+        let shots = [
+            DiaryPhoto(source: "beach", minute: 1430, person: 0, dayOffset: -1),
+            DiaryPhoto(source: "window", minute: 1431, person: 0, dayOffset: -1),
+            DiaryPhoto(source: "soda", minute: 0, person: 0),
+            DiaryPhoto(source: "pudding", minute: 10, person: 0)
+        ]
+        book.add(shots)
+        var selection = StorySelection(book: book)
+        selection.chooseThreeMoments(in: book)
+        XCTAssertEqual(selection.pictures(in: book).map(\.id), [shots[0].id, shots[2].id, shots[3].id])
+    }
+
+    @MainActor
     func testEachPageExportsUpToFourPhotosAndOnlyItsOwnOptedInNotes() async throws {
         var book = DiaryBook(title: "Day", date: Date(), people: [0, 1])
         for (i, source) in ["beach", "pudding", "soda", "window", "train"].enumerated() {

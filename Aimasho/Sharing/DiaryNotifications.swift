@@ -142,9 +142,12 @@ struct DiaryAlertRoute: Equatable {
     }
 
     init?(_ data: [AnyHashable: Any]) {
+        let dayOffset = data["dayOffset"] as? Int
         guard let raw = data["diaryID"] as? String, let id = UUID(uuidString: raw),
-              let hour = data["hour"] as? Int, (0..<24).contains(hour),
+              data["dayOffset"] == nil || dayOffset != nil, DiaryTimeline.isValid(dayOffset: dayOffset),
+              let clockHour = data["hour"] as? Int, (0..<24).contains(clockHour),
               let page = data["page"] as? Int, (0..<50).contains(page) else { return nil }
+        let hour = DiaryTimeline.hour(dayOffset: dayOffset, minute: clockHour * 60)
         if let value = data["photoID"] {
             guard let raw = value as? String, let photoID = UUID(uuidString: raw) else { return nil }
             self.init(id: id, hour: hour, page: page, photoID: photoID)
