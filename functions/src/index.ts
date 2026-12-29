@@ -1,5 +1,5 @@
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, Timestamp, getFirestore, type DocumentSnapshot } from "firebase-admin/firestore";
+import { FieldValue, Timestamp, getFirestore, type DocumentSnapshot, type Transaction } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -11,6 +11,7 @@ import {
   mapPlaceVisits,
   travelTimelineStops,
 } from "./dashboard/history.js";
+import { assertLegacyAccountsActive, hasDeletionMarker } from "./diary/accountGuard.js";
 import { rankSchedule } from "./scheduling/ranking.js";
 import { getMapsProvider } from "./locations/provider.js";
 import { geographicCenter, rankMeetingPoints } from "./locations/ranking.js";
@@ -124,12 +125,20 @@ function meetupReminderJobId(meetupId: string, uid: string, minutesBefore: numbe
   return `${meetupId}_${uid}_${minutesBefore}`;
 }
 
-async function savePushToken(uid: string, token: string, platform: unknown): Promise<void> {
-  await db.doc(`users/${uid}/devices/default`).set({
+function writePushToken(tx: Transaction, uid: string, token: string, platform: unknown) {
+  tx.set(db.doc(`users/${uid}/devices/default`), {
     token,
     platform: platform === "android" ? "android" : "ios",
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
+}
+
+async function savePushToken(uid: string, token: string, platform: unknown, meetupId?: string) {
+  await db.runTransaction(async tx => {
+    await assertLegacyAccountsActive(tx, uid);
+    if (meetupId) await requireParticipant(meetupId, uid, tx);
+    writePushToken(tx, uid, token, platform);
+  });
 }
 
 async function deleteMeetupReminderJobs(meetupId: string): Promise<number> {
@@ -141,23 +150,23 @@ async function deleteMeetupReminderJobs(meetupId: string): Promise<number> {
   return jobs.size;
 }
 
-async function replaceUserMeetupReminderJobs(
+function writeUserMeetupReminderJobs(
+  tx: Transaction,
   meetupId: string,
   uid: string,
   meetupTitle: string,
   meetupAt: Date,
   locale: string,
   enabled: boolean,
-): Promise<number> {
-  const batch = db.batch();
+): number {
   for (const minutesBefore of MEETUP_REMINDER_MINUTES) {
-    batch.delete(db.doc(`meetupReminders/${meetupReminderJobId(meetupId, uid, minutesBefore)}`));
+    tx.delete(db.doc(`meetupReminders/${meetupReminderJobId(meetupId, uid, minutesBefore)}`));
   }
   let count = 0;
   if (enabled) {
     for (const reminder of meetupReminderTimes(meetupAt)) {
       count += 1;
-      batch.set(db.doc(`meetupReminders/${meetupReminderJobId(meetupId, uid, reminder.minutesBefore)}`), {
+      tx.set(db.doc(`meetupReminders/${meetupReminderJobId(meetupId, uid, reminder.minutesBefore)}`), {
         meetupId,
         uid,
         meetupTitle,
@@ -171,7 +180,6 @@ async function replaceUserMeetupReminderJobs(
       });
     }
   }
-  await batch.commit();
   return count;
 }
 
@@ -187,14 +195,14 @@ async function replaceMeetupReminderJobs(
   await Promise.all(preferences.docs.map(async (preference) => {
     const data = preference.data();
     if (data.enabled !== true || typeof data.uid !== "string") return;
-    await replaceUserMeetupReminderJobs(
-      meetupId,
-      data.uid,
-      meetupTitle,
-      meetupAt,
-      data.locale === "ko" ? "ko" : "ja",
-      true,
-    );
+    const uid = data.uid;
+    await db.runTransaction(async tx => {
+      // Skip just this recipient so the other reminders can finish scheduling.
+      if (await hasDeletionMarker(tx, uid)) return;
+      const current = await tx.get(preference.ref);
+      if (current.get("enabled") !== true || current.get("uid") !== uid) return;
+      writeUserMeetupReminderJobs(tx, meetupId, uid, meetupTitle, meetupAt, current.get("locale") === "ko" ? "ko" : "ja", true);
+    });
   }));
 }
 
@@ -224,8 +232,9 @@ async function participantOrigins(meetupId: string): Promise<Array<{ uid: string
   return origins.flatMap((item) => item.origin ? [{ uid: item.uid, origin: item.origin }] : []);
 }
 
-async function requireParticipant(meetupId: string, uid: string) {
-  const participant = await db.doc(`meetups/${meetupId}/participants/${uid}`).get();
+async function requireParticipant(meetupId: string, uid: string, tx?: Transaction) {
+  const ref = db.doc(`meetups/${meetupId}/participants/${uid}`);
+  const participant = await (tx ? tx.get(ref) : ref.get());
   if (!participant.exists) throw new HttpsError("permission-denied", "You are not a meetup participant.");
   return participant;
 }
@@ -264,60 +273,61 @@ export const createMeetup = onCall(async (request) => {
   if (responseDeadline && responseDeadline.getTime() <= Date.now()) {
     throw new HttpsError("invalid-argument", "responseDeadline must be in the future.");
   }
-  const roomMembers = roomId ? await db.collection(`rooms/${roomId}/members`).get() : null;
-  if (roomId && roomMembers?.empty) throw new HttpsError("not-found", "Room not found.");
-  if (roomId && !roomMembers?.docs.some((member) => member.id === uid)) throw new HttpsError("permission-denied", "You are not a Room member.");
   const meetup = db.collection("meetups").doc();
   const now = FieldValue.serverTimestamp();
-  const batch = db.batch();
+  await db.runTransaction(async tx => {
+    const roomMembers = roomId ? await tx.get(db.collection(`rooms/${roomId}/members`)) : null;
+    if (roomId && roomMembers?.empty) throw new HttpsError("not-found", "Room not found.");
+    if (roomId && !roomMembers?.docs.some((member) => member.id === uid)) throw new HttpsError("permission-denied", "You are not a Room member.");
+    await assertLegacyAccountsActive(tx, uid, ...(roomMembers?.docs.map(member => member.id) ?? []));
 
-  batch.set(meetup, {
-    id: meetup.id,
-    roomId,
-    title,
-    ...(description ? { description } : {}),
-    createdByUid: uid,
-    status: "SCHEDULING" satisfies MeetupStatus,
-    durationMinutes: data.durationMinutes,
-    collectOrigins,
-    allowParticipantSlotAdd,
-    ...(responseDeadline ? { responseDeadline: Timestamp.fromDate(responseDeadline) } : {}),
-    ...(scheduleCondition ? { scheduleCondition } : {}),
-    contentVoteConfig,
-    allowPlanEditing,
-    arrivalBufferMinutes: 10,
-    createdAt: now,
-    updatedAt: now,
-  });
-  batch.set(meetup.collection("participants").doc(uid), {
-    uid,
-    displayName,
-    isGuest: request.auth?.token.firebase?.sign_in_provider === "anonymous",
-    isHost: true,
-    joinedAt: now,
-  });
-  for (const member of roomMembers?.docs ?? []) {
-    if (member.id === uid) continue;
-    batch.set(meetup.collection("participants").doc(member.id), {
-      uid: member.id,
-      displayName: member.data().displayName,
-      isGuest: false,
-      isHost: false,
+    tx.set(meetup, {
+      id: meetup.id,
+      roomId,
+      title,
+      ...(description ? { description } : {}),
+      createdByUid: uid,
+      status: "SCHEDULING" satisfies MeetupStatus,
+      durationMinutes: data.durationMinutes,
+      collectOrigins,
+      allowParticipantSlotAdd,
+      ...(responseDeadline ? { responseDeadline: Timestamp.fromDate(responseDeadline) } : {}),
+      ...(scheduleCondition ? { scheduleCondition } : {}),
+      contentVoteConfig,
+      allowPlanEditing,
+      arrivalBufferMinutes: 10,
+      createdAt: now,
+      updatedAt: now,
+    });
+    tx.set(meetup.collection("participants").doc(uid), {
+      uid,
+      displayName,
+      isGuest: request.auth?.token.firebase?.sign_in_provider === "anonymous",
+      isHost: true,
       joinedAt: now,
     });
-  }
-  for (const startDateTime of candidateSlots) {
-    const slot = meetup.collection("candidateSlots").doc();
-    batch.set(slot, { id: slot.id, startDateTime: Timestamp.fromDate(new Date(startDateTime)), createdByUid: uid, createdAt: now });
-  }
-  for (const category of ["FOOD", "ACTIVITY"] as ContentCategory[]) {
-    if (!contentVotingEnabled(contentVoteConfig, category)) continue;
-    for (const label of defaultContentOptions[category]) {
-      const option = meetup.collection("contentOptions").doc();
-      batch.set(option, { id: option.id, category, label, builtIn: true, createdByUid: uid, createdAt: now });
+    for (const member of roomMembers?.docs ?? []) {
+      if (member.id === uid) continue;
+      tx.set(meetup.collection("participants").doc(member.id), {
+        uid: member.id,
+        displayName: member.data().displayName,
+        isGuest: false,
+        isHost: false,
+        joinedAt: now,
+      });
     }
-  }
-  await batch.commit();
+    for (const startDateTime of candidateSlots) {
+      const slot = meetup.collection("candidateSlots").doc();
+      tx.set(slot, { id: slot.id, startDateTime: Timestamp.fromDate(new Date(startDateTime)), createdByUid: uid, createdAt: now });
+    }
+    for (const category of ["FOOD", "ACTIVITY"] as ContentCategory[]) {
+      if (!contentVotingEnabled(contentVoteConfig, category)) continue;
+      for (const label of defaultContentOptions[category]) {
+        const option = meetup.collection("contentOptions").doc();
+        tx.set(option, { id: option.id, category, label, builtIn: true, createdByUid: uid, createdAt: now });
+      }
+    }
+  });
   try {
     await recordRelationshipsForMeetup(meetup.id);
   } catch (caught) {
@@ -331,13 +341,12 @@ export const joinMeetup = onCall(async (request) => {
   const meetupId = requireString(request.data?.meetupId, "meetupId", 128);
   const displayName = requireString(request.data?.displayName, "displayName", 60);
   const meetup = db.doc(`meetups/${meetupId}`);
-  if (!(await meetup.get()).exists) throw new HttpsError("not-found", "Meetup not found.");
   const participant = meetup.collection("participants").doc(uid);
-  let joinedNow = false;
-  await db.runTransaction(async (transaction) => {
-    const existing = await transaction.get(participant);
-    if (existing.exists && existing.data()?.isHost === true) return;
-    joinedNow = !existing.exists;
+  const joinedNow = await db.runTransaction(async (transaction) => {
+    await assertLegacyAccountsActive(transaction, uid);
+    const [parent, existing] = await transaction.getAll(meetup, participant);
+    if (!parent.exists) throw new HttpsError("not-found", "Meetup not found.");
+    if (existing.get("isHost") === true) return false;
     transaction.set(participant, {
       uid,
       displayName,
@@ -345,6 +354,7 @@ export const joinMeetup = onCall(async (request) => {
       isHost: false,
       joinedAt: existing.data()?.joinedAt ?? FieldValue.serverTimestamp(),
     }, { merge: true });
+    return !existing.exists;
   });
   if (joinedNow) {
     try {
@@ -777,16 +787,19 @@ export const updateConfirmedScheduleAvailability = onCall(async (request) => {
   const uid = requireUid(request.auth?.uid);
   const meetupId = requireString(request.data?.meetupId, "meetupId", 128);
   const status = requireVoteStatus(request.data?.status);
-  const participant = await requireParticipant(meetupId, uid);
-  const meetup = await db.doc(`meetups/${meetupId}`).get();
-  const meetupStatus = meetup.data()?.status as MeetupStatus | undefined;
-  if (!meetup.exists || !meetupStatus || meetupStatus === "SCHEDULING" || meetupStatus === "COMPLETED" || meetupStatus === "CANCELLED") {
-    throw new HttpsError("failed-precondition", "A confirmed upcoming schedule is required.");
-  }
-  await participant.ref.set({
-    confirmedScheduleAvailability: status,
-    confirmedScheduleAvailabilityUpdatedAt: FieldValue.serverTimestamp(),
-  }, { merge: true });
+  await db.runTransaction(async tx => {
+    await assertLegacyAccountsActive(tx, uid);
+    const participant = await requireParticipant(meetupId, uid, tx);
+    const meetup = await tx.get(db.doc(`meetups/${meetupId}`));
+    const meetupStatus = meetup.data()?.status as MeetupStatus | undefined;
+    if (!meetup.exists || !meetupStatus || meetupStatus === "SCHEDULING" || meetupStatus === "COMPLETED" || meetupStatus === "CANCELLED") {
+      throw new HttpsError("failed-precondition", "A confirmed upcoming schedule is required.");
+    }
+    tx.update(participant.ref, {
+      confirmedScheduleAvailability: status,
+      confirmedScheduleAvailabilityUpdatedAt: FieldValue.serverTimestamp(),
+    });
+  });
   return { status };
 });
 
@@ -811,19 +824,20 @@ export const saveOrigin = onCall(async (request) => {
   const uid = requireUid(request.auth?.uid);
   const meetupId = requireString(request.data?.meetupId, "meetupId", 128);
   const origin = requireLocation(request.data?.origin, "origin");
-  await requireParticipant(meetupId, uid);
-  const meetup = await db.doc(`meetups/${meetupId}`).get();
-  if (!meetup.exists) throw new HttpsError("not-found", "Meetup not found.");
-  if (meetup.data()?.collectOrigins === false) {
-    throw new HttpsError("failed-precondition", "The host has disabled origin collection for this meetup.");
-  }
-  const meetupStatus = meetup.data()?.status as MeetupStatus | undefined;
-  if (!meetupStatus || meetupStatus === "COMPLETED" || meetupStatus === "CANCELLED") throw new HttpsError("failed-precondition", "Origins cannot be changed for a finished meetup.");
-  const batch = db.batch();
-  batch.set(db.doc(`meetups/${meetupId}/privateOrigins/${uid}`), { uid, origin, updatedAt: FieldValue.serverTimestamp() });
-  batch.set(db.doc(`meetups/${meetupId}/participants/${uid}`), { hasOrigin: true, originArea: origin.name, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  if (meetupStatus === "SCHEDULE_CONFIRMED") batch.update(meetup.ref, { status: "LOCATION_COLLECTING" satisfies MeetupStatus, updatedAt: FieldValue.serverTimestamp() });
-  await batch.commit();
+  await db.runTransaction(async tx => {
+    await assertLegacyAccountsActive(tx, uid);
+    const participant = await requireParticipant(meetupId, uid, tx);
+    const meetup = await tx.get(db.doc(`meetups/${meetupId}`));
+    if (!meetup.exists) throw new HttpsError("not-found", "Meetup not found.");
+    if (meetup.data()?.collectOrigins === false) {
+      throw new HttpsError("failed-precondition", "The host has disabled origin collection for this meetup.");
+    }
+    const meetupStatus = meetup.data()?.status as MeetupStatus | undefined;
+    if (!meetupStatus || meetupStatus === "COMPLETED" || meetupStatus === "CANCELLED") throw new HttpsError("failed-precondition", "Origins cannot be changed for a finished meetup.");
+    tx.set(db.doc(`meetups/${meetupId}/privateOrigins/${uid}`), { uid, origin, updatedAt: FieldValue.serverTimestamp() });
+    tx.update(participant.ref, { hasOrigin: true, originArea: origin.name, updatedAt: FieldValue.serverTimestamp() });
+    if (meetupStatus === "SCHEDULE_CONFIRMED") tx.update(meetup.ref, { status: "LOCATION_COLLECTING" satisfies MeetupStatus, updatedAt: FieldValue.serverTimestamp() });
+  });
   return { hasOrigin: true, originArea: origin.name };
 });
 
@@ -954,45 +968,49 @@ export const setMeetupReminderPreference = onCall(async (request) => {
   const meetupId = requireString(request.data?.meetupId, "meetupId", 128);
   const enabled = requireBoolean(request.data?.enabled, "enabled", false);
   const locale = request.data?.locale === "ko" ? "ko" : "ja";
-  const participant = await requireParticipant(meetupId, uid);
-  const meetup = await db.doc(`meetups/${meetupId}`).get();
-  if (!meetup.exists) throw new HttpsError("not-found", "Meetup not found.");
-  const data = meetup.data();
-  const confirmedDateTime = data?.confirmedDateTime as Timestamp | undefined;
-  if (enabled && !(confirmedDateTime instanceof Timestamp)) {
-    throw new HttpsError("failed-precondition", "Confirm a schedule before enabling reminders.");
-  }
-  if (enabled && confirmedDateTime!.toMillis() <= Date.now()) {
-    throw new HttpsError("failed-precondition", "Reminders are only available for upcoming meetups.");
-  }
+  const scheduledCount = await db.runTransaction(async tx => {
+    await assertLegacyAccountsActive(tx, uid);
+    const participant = await requireParticipant(meetupId, uid, tx);
+    const meetup = await tx.get(db.doc(`meetups/${meetupId}`));
+    if (!meetup.exists) throw new HttpsError("not-found", "Meetup not found.");
+    const data = meetup.data();
+    const confirmedDateTime = data?.confirmedDateTime as Timestamp | undefined;
+    if (enabled && !(confirmedDateTime instanceof Timestamp)) {
+      throw new HttpsError("failed-precondition", "Confirm a schedule before enabling reminders.");
+    }
+    if (enabled && confirmedDateTime!.toMillis() <= Date.now()) {
+      throw new HttpsError("failed-precondition", "Reminders are only available for upcoming meetups.");
+    }
 
-  if (enabled) {
-    const token = requireString(request.data?.token, "token", 4096);
-    await savePushToken(uid, token, request.data?.platform);
-  }
+    if (enabled) {
+      const token = requireString(request.data?.token, "token", 4096);
+      writePushToken(tx, uid, token, request.data?.platform);
+    }
 
-  await db.doc(`meetupReminderPreferences/${meetupId}_${uid}`).set({
-    meetupId,
-    uid,
-    enabled,
-    locale,
-    minutesBefore: [...MEETUP_REMINDER_MINUTES],
-    updatedAt: FieldValue.serverTimestamp(),
-  }, { merge: true });
-  await participant.ref.set({
-    remindersEnabled: enabled,
-    reminderMinutesBefore: enabled ? [...MEETUP_REMINDER_MINUTES] : FieldValue.delete(),
-    remindersUpdatedAt: FieldValue.serverTimestamp(),
-  }, { merge: true });
+    tx.set(db.doc(`meetupReminderPreferences/${meetupId}_${uid}`), {
+      meetupId,
+      uid,
+      enabled,
+      locale,
+      minutesBefore: [...MEETUP_REMINDER_MINUTES],
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    tx.update(participant.ref, {
+      remindersEnabled: enabled,
+      reminderMinutesBefore: enabled ? [...MEETUP_REMINDER_MINUTES] : FieldValue.delete(),
+      remindersUpdatedAt: FieldValue.serverTimestamp(),
+    });
 
-  const scheduledCount = await replaceUserMeetupReminderJobs(
-    meetupId,
-    uid,
-    data?.title as string,
-    confirmedDateTime?.toDate() ?? new Date(0),
-    locale,
-    enabled,
-  );
+    return writeUserMeetupReminderJobs(
+      tx,
+      meetupId,
+      uid,
+      data?.title as string,
+      confirmedDateTime?.toDate() ?? new Date(0),
+      locale,
+      enabled,
+    );
+  });
   return { enabled, scheduledCount, minutesBefore: [...MEETUP_REMINDER_MINUTES] };
 });
 
@@ -1009,8 +1027,7 @@ export const registerDeviceToken = onCall(async (request) => {
   const uid = requireUid(request.auth?.uid);
   const meetupId = requireString(request.data?.meetupId, "meetupId", 128);
   const token = requireString(request.data?.token, "token", 4096);
-  await requireParticipant(meetupId, uid);
-  await savePushToken(uid, token, request.data?.platform);
+  await savePushToken(uid, token, request.data?.platform, meetupId);
 
   return { registered: true };
 });
@@ -1186,15 +1203,18 @@ export const saveProfile = onCall(async (request) => {
   const displayName = requireString(request.data?.displayName, "displayName", 60);
   const accountType = request.auth?.token.firebase?.sign_in_provider === "anonymous" ? "ANONYMOUS" : "REGISTERED";
   const profile = db.doc(`users/${uid}`);
-  const existing = await profile.get();
-  const becameRegistered = accountType === "REGISTERED" && existing.data()?.accountType !== "REGISTERED";
-  await profile.set({
-    uid,
-    displayName,
-    accountType,
-    updatedAt: FieldValue.serverTimestamp(),
-    ...(!existing.exists ? { createdAt: FieldValue.serverTimestamp() } : {}),
-  }, { merge: true });
+  const becameRegistered = await db.runTransaction(async tx => {
+    await assertLegacyAccountsActive(tx, uid);
+    const existing = await tx.get(profile);
+    tx.set(profile, {
+      uid,
+      displayName,
+      accountType,
+      updatedAt: FieldValue.serverTimestamp(),
+      ...(!existing.exists ? { createdAt: FieldValue.serverTimestamp() } : {}),
+    }, { merge: true });
+    return accountType === "REGISTERED" && existing.get("accountType") !== "REGISTERED";
+  });
   // Historical relationship backfill is needed only on the one-time account
   // upgrade, not on every login and profile visit.
   if (becameRegistered) {
@@ -1277,27 +1297,33 @@ export const saveDefaultOrigin = onCall(async (request) => {
   const uid = requireUid(request.auth?.uid);
   if (request.auth?.token.firebase?.sign_in_provider === "anonymous") throw new HttpsError("failed-precondition", "Create an account to save a default origin.");
   const defaultOrigin = requireLocation(request.data?.defaultOrigin, "defaultOrigin");
-  await db.doc(`users/${uid}`).set({ uid, defaultOrigin, updatedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp() }, { merge: true });
+  await db.runTransaction(async tx => {
+    await assertLegacyAccountsActive(tx, uid);
+    tx.set(db.doc(`users/${uid}`), {
+      uid, defaultOrigin, updatedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
   return { defaultOrigin };
 });
 
-async function requireRegisteredUser(uid: string, provider: string | undefined): Promise<void> {
+async function requireRegisteredUser(tx: Transaction, uid: string, provider: string | undefined): Promise<void> {
   if (provider === "anonymous") throw new HttpsError("failed-precondition", "Create an account to use Rooms.");
-  const profile = await db.doc(`users/${uid}`).get();
+  await assertLegacyAccountsActive(tx, uid);
+  const profile = await tx.get(db.doc(`users/${uid}`));
   if (!profile.exists || profile.data()?.accountType !== "REGISTERED") throw new HttpsError("failed-precondition", "Create an account to use Rooms.");
 }
 
 export const createRoom = onCall(async (request) => {
   const uid = requireUid(request.auth?.uid);
-  await requireRegisteredUser(uid, request.auth?.token.firebase?.sign_in_provider);
   const name = requireString(request.data?.name, "name", 80);
   const displayName = requireString(request.data?.displayName, "displayName", 60);
   const room = db.collection("rooms").doc();
   const inviteCode = createInviteCode();
-  const batch = db.batch();
-  batch.set(room, { id: room.id, name, ownerUid: uid, inviteCode, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
-  batch.set(room.collection("members").doc(uid), { uid, displayName, role: "OWNER", joinedAt: FieldValue.serverTimestamp() });
-  await batch.commit();
+  await db.runTransaction(async tx => {
+    await requireRegisteredUser(tx, uid, request.auth?.token.firebase?.sign_in_provider);
+    tx.set(room, { id: room.id, name, ownerUid: uid, inviteCode, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    tx.set(room.collection("members").doc(uid), { uid, displayName, role: "OWNER", joinedAt: FieldValue.serverTimestamp() });
+  });
   return { roomId: room.id, inviteCode };
 });
 
@@ -1331,14 +1357,16 @@ export const getRoomInvitePreview = onCall(async (request) => {
 
 export const joinRoom = onCall(async (request) => {
   const uid = requireUid(request.auth?.uid);
-  await requireRegisteredUser(uid, request.auth?.token.firebase?.sign_in_provider);
   const inviteCode = requireString(request.data?.inviteCode, "inviteCode", 32).toUpperCase();
   const displayName = requireString(request.data?.displayName, "displayName", 60);
-  const rooms = await db.collection("rooms").where("inviteCode", "==", inviteCode).limit(1).get();
-  const room = rooms.docs[0];
-  if (!room) throw new HttpsError("not-found", "Room not found.");
-  await room.ref.collection("members").doc(uid).set({ uid, displayName, role: "MEMBER", joinedAt: FieldValue.serverTimestamp() }, { merge: true });
-  return { roomId: room.id };
+  return db.runTransaction(async tx => {
+    await requireRegisteredUser(tx, uid, request.auth?.token.firebase?.sign_in_provider);
+    const rooms = await tx.get(db.collection("rooms").where("inviteCode", "==", inviteCode).limit(1));
+    const room = rooms.docs[0];
+    if (!room) throw new HttpsError("not-found", "Room not found.");
+    tx.set(room.ref.collection("members").doc(uid), { uid, displayName, role: "MEMBER", joinedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { roomId: room.id };
+  });
 });
 
 export const getMyRooms = onCall(async (request) => {

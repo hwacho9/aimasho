@@ -20,7 +20,8 @@ const post = async (url, body, user, status = 200) => {
     "X-Diary-Multi-Day": "1",
   }, body: JSON.stringify(body), signal: AbortSignal.timeout(45000) });
   const result = await res.json();
-  assert.equal(res.status, status, JSON.stringify({ action: body.action, status: res.status, error: result.error }));
+  const action = body.action ?? url.split("/").at(-1);
+  assert.equal(res.status, status, JSON.stringify({ action, status: res.status, error: result.error }));
   return result;
 };
 const user = () => post(auth + "signUp?key=demo-test-key", { returnSecureToken: true });
@@ -28,6 +29,11 @@ const shared = (who, body, status) => post(base + "sharedDiary", body, who, stat
 const deletion = (who, status = 200, body = { action: "deleteAccount" }) =>
   post(base + "deleteDiaryAccount", body, who, status);
 const preflight = (who, status = 200) => deletion(who, status, { action: "checkDeletion" });
+const call = async (who, name, data) => (await post(base + name, { data }, who)).result;
+const blocked = async (who, name, data) => {
+  const response = await post(base + name, { data }, who, 400);
+  assert.equal(response.error.status, "FAILED_PRECONDITION", name);
+};
 const missing = async path => assert.equal((await db.doc(path).get()).exists, false, path);
 const [owner, guest, peer] = await Promise.all([user(), user(), user()]);
 const uid = guest.localId, hash = key(uid);
@@ -45,9 +51,10 @@ await deletion(null, 401);
 await deletion(guest, 400, { action: "deleteAccount", uid: owner.localId });
 await deletion(guest, 400, { action: "deleteAlbum" });
 await deletion(guest, 400, { action: "checkDeletion", uid });
-const passwordAccount = await post(auth + "signUp?key=demo-test-key", {
+const registeredUser = () => post(auth + "signUp?key=demo-test-key", {
   email: uuid() + "@example.com", password: uuid(), returnSecureToken: true,
 });
+const passwordAccount = await registeredUser();
 assert.equal((await preflight(passwordAccount, 409)).error, "shared-account");
 assert.equal((await deletion(passwordAccount, 409)).error, "shared-account");
 await missing("sharedDiaryDeletions/" + key(passwordAccount.localId));
@@ -87,6 +94,98 @@ assert.deepEqual(await preflight(guest), { allowed: true });
 assert.equal((await shared(guest, { action: "read", id: owned })).owner, uid);
 console.log("PASS preflight and hard checks protect shared Firebase identities and existing diaries");
 
+// Exercise both commit orders using real callable requests. A profile-less
+// guest whose membership commits first must keep access to the legacy app.
+const meetup = { title: uuid(), displayName: "Host", durationMinutes: 60, collectOrigins: true,
+  candidateSlots: [new Date(Date.now() + 3 * 86400_000).toISOString()] };
+const { meetupId } = await call(passwordAccount, "createMeetup", meetup);
+const member = await user();
+const joinData = { meetupId, displayName: "Member" };
+assert.deepEqual(await preflight(member), { allowed: true });
+await call(member, "joinMeetup", joinData);
+assert.equal((await deletion(member, 409)).error, "shared-account");
+await missing("sharedDiaryDeletions/" + key(member.localId));
+assert.equal((await db.doc(`meetups/${meetupId}/participants/${member.localId}`).get()).get("uid"), member.localId);
+
+// Seed a registered caller to reach the room, location and device paths.
+// A forced marker models stale authorization after the earlier profile check.
+const [otherHost, upgrading] = await Promise.all([registeredUser(), registeredUser()]);
+const host = passwordAccount.localId;
+const displayName = "Host";
+const place = { name: "Station", placeId: "local-station", latitude: 35, longitude: 140 };
+await call(passwordAccount, "saveProfile", { displayName });
+await call(otherHost, "saveProfile", { displayName: "Other" });
+await call(passwordAccount, "saveDefaultOrigin", { defaultOrigin: place });
+await call(passwordAccount, "registerDeviceToken", { meetupId, token: "before-reminders" });
+await call(upgrading, "joinMeetup", joinData);
+const meeting = db.doc("meetups/" + meetupId);
+const slotId = (await meeting.collection("candidateSlots").get()).docs[0].id;
+await call(passwordAccount, "confirmSchedule", { meetupId, slotId });
+await call(passwordAccount, "updateConfirmedScheduleAvailability", { meetupId, status: "YES" });
+const reminders = { meetupId, enabled: true, token: "original" };
+const scheduled = await call(passwordAccount, "setMeetupReminderPreference", reminders);
+const preferences = db.doc(`meetupReminderPreferences/${meetupId}_${host}`);
+const participant = meeting.collection("participants").doc(host);
+const jobs = async () => (await db.collection("meetupReminders").where("meetupId", "==", meetupId).get())
+  .docs.map(doc => doc.data());
+const priorJobs = await jobs();
+assert.ok(priorJobs.length > 0 && priorJobs.length === scheduled.scheduledCount);
+assert.equal((await participant.get()).get("confirmedScheduleAvailability"), "YES");
+assert.equal((await preferences.get()).get("enabled"), true);
+const room = await call(passwordAccount, "createRoom", { name: uuid(), displayName });
+await call(otherHost, "joinRoom", { inviteCode: room.inviteCode, displayName: "Other" });
+const invitation = await call(otherHost, "createRoom", { name: uuid(), displayName: "Other" });
+const hostProfile = db.doc("users/" + host);
+const protectedData = async () => (await db.getAll(hostProfile, meeting, participant, preferences,
+  hostProfile.collection("devices").doc("default"))).map(doc => doc.data());
+const original = await protectedData();
+const hostMarker = db.doc("sharedDiaryDeletions/" + key(host));
+await hostMarker.set({ startedAt: new Date() });
+const roomName = uuid(), title = uuid();
+await blocked(passwordAccount, "saveDefaultOrigin", { defaultOrigin: { ...place, name: "Changed" } });
+await blocked(passwordAccount, "registerDeviceToken", { meetupId, token: "changed" });
+await blocked(passwordAccount, "saveOrigin", { meetupId, origin: place });
+await blocked(passwordAccount, "updateConfirmedScheduleAvailability", { meetupId, status: "NO" });
+await blocked(passwordAccount, "setMeetupReminderPreference", { meetupId, enabled: false });
+await blocked(passwordAccount, "setMeetupReminderPreference", { ...reminders, token: "changed" });
+await blocked(passwordAccount, "createRoom", { name: roomName, displayName });
+await blocked(passwordAccount, "joinRoom", { inviteCode: invitation.inviteCode, displayName });
+// A profile upgrade by a different participant must not create either side
+// of a relationship with a guarded user. Other pairs still finish normally.
+await call(otherHost, "joinMeetup", { meetupId, displayName: "Other" });
+await call(upgrading, "saveProfile", { displayName: "New member" });
+await missing(`users/${host}/relationships/${upgrading.localId}`);
+await missing(`users/${upgrading.localId}/relationships/${host}`);
+const pairs = await meeting.collection("relationshipPairs").get();
+assert.deepEqual(pairs.docs.map(doc => doc.get("participantUids")), [[otherHost.localId, upgrading.localId].sort()]);
+assert.equal((await db.doc(`users/${upgrading.localId}/relationships/${otherHost.localId}`).get()).get("sharedMeetupCount"), 1);
+// The active caller cannot create a meetup that auto-enrolls a guarded user.
+await blocked(otherHost, "createMeetup", { ...meetup, roomId: room.roomId, title });
+assert.deepEqual(await protectedData(), original);
+assert.deepEqual(await jobs(), priorJobs);
+await missing(`meetups/${meetupId}/privateOrigins/${host}`);
+await missing(`rooms/${invitation.roomId}/members/${host}`);
+assert.ok((await db.collection("rooms").where("name", "==", roomName).get()).empty);
+assert.ok((await db.collection("meetups").where("title", "==", title).get()).empty);
+await hostMarker.delete();
+const copied = await call(otherHost, "createMeetup", { ...meetup, roomId: room.roomId, title });
+assert.equal((await db.doc(`meetups/${copied.meetupId}/participants/${host}`).get()).get("uid"), host);
+assert.equal((await db.doc(`users/${host}/relationships/${otherHost.localId}`).get()).get("sharedMeetupCount"), 1);
+
+// When a host changes the date, the worker should only recreate reminders
+// for members whose accounts are still active.
+await call(member, "setMeetupReminderPreference", { ...reminders, token: "member" });
+assert.ok((await jobs()).some(job => job.uid === member.localId));
+const memberMarker = db.doc("sharedDiaryDeletions/" + key(member.localId));
+await memberMarker.set({ startedAt: new Date() });
+const newDate = new Date(Date.now() + 5 * 86400_000);
+await call(passwordAccount, "updateConfirmedSchedule", { meetupId, confirmedDateTime: newDate.toISOString() });
+const rescheduled = await jobs();
+assert.equal(rescheduled.length, scheduled.scheduledCount);
+assert.ok(rescheduled.every(job => job.uid === host && job.meetupAt.toMillis() === newDate.getTime()));
+await memberMarker.delete();
+console.log("PASS deletion guard protects rooms, availability, reminders, relationships, locations and devices");
+
 const mine = uuid(), other = uuid(), deleted = uuid();
 await shared(guest, photo(id, mine));
 await shared(guest, { action: "remove", id, photoID: deleted });
@@ -111,6 +210,18 @@ for (const name of ["sharedDiaries", "sharedDiaryHistory"]) {
   await db.doc("sharedDiaryMaintenance/" + name + "-v1").delete();
 }
 await marker.set({ startedAt: new Date() });
+// The marker won the race, but this guest's Auth token is still valid.
+const previousProfile = (await profile.get()).data();
+await blocked(guest, "joinMeetup", joinData);
+await blocked(guest, "createMeetup", meetup);
+await blocked(guest, "saveProfile", { displayName });
+await blocked(guest, "registerPushToken", { token: "late-registration" });
+await missing(`meetups/${meetupId}/participants/${uid}`);
+assert.ok((await db.collection("meetups").where("createdByUid", "==", uid).get()).empty);
+assert.ok((await db.collectionGroup("participants").where("uid", "==", uid).get()).empty);
+assert.deepEqual((await profile.get()).data(), previousProfile);
+await missing(`users/${uid}/devices/default`);
+console.log("PASS a guest may join before deletion begins, and no new legacy records can be created afterwards");
 assert.equal((await directory()).status, 403);
 await shared(guest, { ...create, id: uuid() }, 403);
 await shared(guest, { action: "avatar" }, 403);

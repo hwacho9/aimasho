@@ -3,6 +3,7 @@ import {
   getFirestore,
   type Firestore,
 } from "firebase-admin/firestore";
+import { hasDeletionMarker } from "../diary/accountGuard.js";
 
 interface RegisteredParticipant {
   uid: string;
@@ -52,7 +53,7 @@ async function recordRelationshipPair(
   const firstRelationship = db.doc(`users/${first.uid}/relationships/${second.uid}`);
   const secondRelationship = db.doc(`users/${second.uid}/relationships/${first.uid}`);
   await db.runTransaction(async (transaction) => {
-    if ((await transaction.get(pair)).exists) return;
+    if ((await transaction.get(pair)).exists || await hasDeletionMarker(transaction, first.uid, second.uid)) return;
     transaction.set(pair, {
       participantUids: [first.uid, second.uid].sort(),
       createdAt: FieldValue.serverTimestamp(),
