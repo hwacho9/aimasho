@@ -151,12 +151,14 @@ private struct DiaryAccountDeletionView: View {
 
     private var deleteButton: some View {
         Button(role: .destructive) { confirming = true } label: {
-            Label(lang("계정 영구 삭제", "アカウントを完全に削除", "Delete account permanently"), systemImage: "trash")
-                .font(.body.weight(.semibold)).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, minHeight: 44)
+            HStack {
+                Image(systemName: "trash").foregroundStyle(.red).accessibilityHidden(true)
+                Text(lang("계정 영구 삭제", "アカウントを完全に削除", "Delete account permanently"))
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.body.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 44)
         }
-        .tint(.red)
         .accessibilityIdentifier("deletion.request")
     }
 

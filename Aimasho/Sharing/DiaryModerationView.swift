@@ -235,12 +235,13 @@ private struct DiaryMemberActions: View {
                     Button(role: .destructive) { confirming = true } label: {
                         HStack {
                             if sending == .block { ProgressView() }
-                            Label(lang.blockTitle, systemImage: "person.crop.circle.badge.minus")
-                                .font(.body.weight(.semibold))
+                            Image(systemName: "person.crop.circle.badge.minus")
+                                .foregroundStyle(.red).accessibilityHidden(true)
+                            Text(lang.blockTitle)
                         }
+                        .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .tint(.red)
                     .accessibilityIdentifier("moderation.block")
                 } footer: {
                     Text(lang("차단하면 이 사람과 함께 쓰는 모든 일기가 내 목록에서 숨겨지고 알림과 동기화가 멈춰요. 설정에서 차단을 해제할 수 있어요.",
@@ -339,7 +340,11 @@ private struct DiaryMemberActions: View {
                 HStack {
                     if sending == .report { ProgressView().tint(.white) }
                     Label(lang("신고 보내기", "通報を送信", "Send report"), systemImage: "flag")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(ActionPill(tint: Theme.teal))
