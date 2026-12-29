@@ -32,41 +32,88 @@ struct DiaryLegalSettings: View {
     let lang: Language
 
     var body: some View {
-        Section {
+        Section(lang("약관 및 정책", "規約とポリシー", "Terms and policies")) {
             ForEach(DiaryLegalDocument.allCases, id: \.self) { document in
                 NavigationLink {
-                    reader(document)
+                    DiaryLegalReader(document: document, lang: lang)
                 } label: {
-                    Label(document.title(lang), systemImage: document == .terms ? "doc.text" : "hand.raised")
+                    Label {
+                        Text(document.title(lang)).foregroundStyle(Theme.ink)
+                    } icon: {
+                        Image(systemName: document == .terms ? "doc.text" : "lock.doc")
+                            .foregroundStyle(Theme.teal)
+                    }
                 }
                 .accessibilityIdentifier(document == .terms ? "settings.terms" : "settings.privacyPolicy")
             }
         }
     }
+}
 
-    private func reader(_ document: DiaryLegalDocument) -> some View {
+private struct DiaryLegalReader: View {
+    let document: DiaryLegalDocument
+    let lang: Language
+
+    var body: some View {
         let articles = document.articles(lang)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                if articles.isEmpty {
-                    Text(lang("문서를 열지 못했어요.", "文書を開けませんでした。", "Couldn’t open this document."))
-                }
-                ForEach(articles, id: \.heading) { article in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(verbatim: article.heading).font(.headline).accessibilityAddTraits(.isHeader)
-                        Text(verbatim: article.body).lineSpacing(4)
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if let introduction = articles.first {
+                        VStack(alignment: .leading, spacing: 12) {
+                            DiaryHeading(introduction.heading)
+                            Text(verbatim: introduction.body).lineSpacing(4)
+                        }
+                        .id(introduction.heading)
+                        Divider()
+                        ForEach(articles.dropFirst(), id: \.heading) { article in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(verbatim: article.heading)
+                                    .font(.headline).foregroundStyle(Theme.teal)
+                                    .accessibilityAddTraits(.isHeader)
+                                Text(verbatim: article.body).lineSpacing(4)
+                            }
+                            .id(article.heading)
+                        }
+                        if document == .privacy, let url = URL(string: "https://firebase.google.com/support/privacy") {
+                            Link(destination: url) {
+                                Label(lang("Firebase 개인정보 보호 및 보안", "Firebase のプライバシーとセキュリティ",
+                                           "Privacy and security in Firebase"), systemImage: "arrow.up.right.square")
+                                    .font(.subheadline.bold()).foregroundStyle(Theme.teal)
+                                    .frame(minHeight: 44)
+                            }
+                        }
+                    } else {
+                        Label(lang("문서를 열지 못했어요.", "文書を開けませんでした。", "Couldn’t open this document."),
+                              systemImage: "exclamationmark.triangle")
                     }
                 }
-                if document == .privacy, let url = URL(string: "https://firebase.google.com/support/privacy") {
-                    Link(lang("Firebase 개인정보 보호 및 보안", "Firebase のプライバシーとセキュリティ", "Privacy and security in Firebase"),
-                         destination: url)
+                .foregroundStyle(Theme.ink)
+                .textSelection(.enabled)
+                .frame(maxWidth: 640, alignment: .leading)
+                .padding(22)
+            }
+            .accessibilityIdentifier("legal.\(document.rawValue)")
+            .toolbar {
+                if articles.count > 1 {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            ForEach(articles, id: \.heading) { article in
+                                Button(article.heading) { scroll.scrollTo(article.heading, anchor: .top) }
+                            }
+                        } label: {
+                            Label(lang("목차", "目次", "Contents"), systemImage: "list.bullet")
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityIdentifier("legal.contents")
+                    }
                 }
             }
-            .textSelection(.enabled)
-            .frame(maxWidth: 640, alignment: .leading)
-            .padding()
         }
-        .accessibilityIdentifier("legal.\(document.rawValue)")
+        .background(Theme.paper)
         .navigationTitle(document.title(lang))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }

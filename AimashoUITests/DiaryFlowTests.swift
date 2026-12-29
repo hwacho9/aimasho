@@ -543,15 +543,39 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testSharedAlbumOpensMemberSafetyInJapanese() {
+        let app = launch(withParticipants: true, language: "ja")
+        tap("home.albumSettings.0", in: app)
+        let link = app.buttons["album.moderation"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        if !link.isHittable { app.swipeUp() }
+        snapshot("diaryroll-safety-album-ja", in: app)
+        tap("album.moderation", in: app)
+        let members = app.buttons.matching(identifier: "moderation.member")
+        XCTAssertTrue(members.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(members.count, 2)
+        members.firstMatch.tap()
+        let reason = app.buttons["moderation.reason"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 5))
+        XCTAssertEqual(reason.label, "通報理由")
+        snapshot("diaryroll-safety-member-ja", in: app)
+    }
+
+    @MainActor
     func testLegalDocumentsOpenOfflineFromSettings() {
         let app = launch(language: "ko")
         tap("home.settings", in: app)
-        for (row, heading) in [("settings.terms", "DiaryRoll 테스트 버전 이용약관"),
-                               ("settings.privacyPolicy", "DiaryRoll 테스트 버전 개인정보 처리방침")] {
+        for (row, heading, last) in [("settings.terms", "DiaryRoll 테스트 버전 이용약관", "변경과 문의"),
+                                     ("settings.privacyPolicy", "DiaryRoll 테스트 버전 개인정보 처리방침", "문의와 권리 행사")] {
             let link = app.buttons[row].firstMatch
             revealSetting(link, in: app)
+            if row == "settings.terms" { snapshot("diaryroll-safety-settings", in: app) }
             link.tap()
             XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5))
+            snapshot(row == "settings.terms" ? "diaryroll-terms" : "diaryroll-privacy-policy", in: app)
+            tap("legal.contents", in: app)
+            tap(last, in: app)
+            XCTAssertTrue(app.staticTexts[last].wait(for: \.isHittable, toEqual: true, timeout: 5))
             app.navigationBars.buttons.firstMatch.tap()
         }
         XCTAssertFalse(app.buttons["settings.deleteAccount"].exists)
@@ -582,6 +606,14 @@ final class DiaryFlowTests: XCTestCase {
         let link = app.buttons["settings.deleteAccount"].firstMatch
         revealSetting(link, in: app)
         link.tap()
+        XCTAssertTrue(app.navigationBars["Delete account"].waitForExistence(timeout: 5))
+        snapshot("diaryroll-deletion", in: app)
+        let request = app.buttons["deletion.request"]
+        for _ in 0..<3 {
+            if request.waitForExistence(timeout: 1) && request.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(app.staticTexts["Private diaries stay on this device."].exists)
         tap("deletion.request", in: app)
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5))

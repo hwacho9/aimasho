@@ -12,14 +12,41 @@ struct DiaryModerationSettings: View {
     let lang: Language
 
     var body: some View {
-        Section {
-            NavigationLink {
-                DiaryModerationView(store: store, lang: lang)
-            } label: {
-                Label(lang.moderationTitle, systemImage: "hand.raised.slash")
+        NavigationLink {
+            DiaryModerationView(store: store, lang: lang)
+        } label: {
+            Label {
+                Text(lang.moderationTitle).foregroundStyle(Theme.ink)
+            } icon: {
+                Image(systemName: "shield").foregroundStyle(Theme.teal)
             }
-            .accessibilityIdentifier("settings.moderation")
         }
+        .accessibilityIdentifier("settings.moderation")
+    }
+}
+
+private struct MemberLabel: View {
+    let member: SharedMember
+    let person: Int?
+    var subtitle: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let person {
+                AvatarView(person: person, size: 46, name: member.name)
+            } else {
+                DiaryAvatarImage(avatar: nil, size: 46).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(member.name).font(.headline).foregroundStyle(Theme.ink)
+                if let subtitle {
+                    Text(subtitle).font(.subheadline).foregroundStyle(Theme.muted)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -28,8 +55,10 @@ struct DiaryModerationView: View {
     let lang: Language
     var bookID: UUID?
     @State private var unblocking: SharedMember?
-    @State private var busy = false
+    @State private var pendingUID: String?
     @State private var failure: String?
+
+    private var busy: Bool { pendingUID != nil }
 
     private var books: [DiaryBook] {
         store.visibleArchive.books.filter { book in
@@ -39,36 +68,31 @@ struct DiaryModerationView: View {
     }
 
     var body: some View {
+        let diaries = books
+        let blocked = bookID == nil && store.appleAccount?.needsLogin != true ? store.blockedUsers : []
         Form {
             if let failure {
                 Section {
-                    Text(failure).foregroundStyle(.secondary)
-                    Button(lang("다시 시도", "再試行", "Try again")) { Task { await refresh() } }
-                }
-            }
-            if bookID == nil, store.appleAccount?.needsLogin != true, !store.blockedUsers.isEmpty {
-                Section(lang("차단한 사람", "ブロックした人", "Blocked people")) {
-                    ForEach(store.blockedUsers, id: \.uid) { member in
-                        HStack {
-                            Text(member.name)
-                            Spacer()
-                            Button(lang.unblockTitle) { unblocking = member }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(lang("\(member.name) 차단 해제", "\(member.name)のブロックを解除", "Unblock \(member.name)"))
-                                .accessibilityIdentifier("moderation.unblock")
-                        }
+                    Label(failure, systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { Task { await refresh() } } label: {
+                        Label(lang("다시 시도", "再試行", "Try again"), systemImage: "arrow.clockwise")
                     }
                 }
             }
-            if books.isEmpty {
-                Section {
-                    Text(lang("함께 일기를 쓰는 사람이 있으면 이곳에서 신고하거나 차단할 수 있어요.",
-                              "共同日記のほかのメンバーをここから通報またはブロックできます。",
-                              "When you share a diary, you can report or block other members here."))
-                        .foregroundStyle(.secondary)
+            if !blocked.isEmpty {
+                Section(lang("차단한 사람", "ブロックした人", "Blocked people")) {
+                    ForEach(blocked, id: \.uid) { member in
+                        blockedRow(member)
+                    }
                 }
             }
-            ForEach(books) { book in
+            if diaries.isEmpty && blocked.isEmpty && failure == nil {
+                empty
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(diaries) { book in
                 if let shared = book.sharing {
                     Section {
                         ForEach(shared.base.members.filter { $0.uid != shared.userID }, id: \.uid) { member in
@@ -76,26 +100,24 @@ struct DiaryModerationView: View {
                                 DiaryMemberActions(store: store, lang: lang, id: book.id,
                                                    uid: shared.userID, member: member)
                             } label: {
-                                HStack {
-                                    if let person = shared.people[member.uid] {
-                                        AvatarView(person: person, size: 32, name: member.name)
-                                    }
-                                    Text(member.name)
-                                    if member.uid == shared.base.owner {
-                                        Text(lang("만든 사람", "作成者", "Creator")).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
+                                MemberLabel(member: member, person: shared.people[member.uid],
+                                            subtitle: member.uid == shared.base.owner
+                                                ? lang("만든 사람", "作成者", "Creator") : nil)
                             }
                             .accessibilityIdentifier("moderation.member")
                         }
-                    } header: { Text(book.title) }
+                    } header: {
+                        Label(book.title, systemImage: "book.closed")
+                            .font(.headline).foregroundStyle(Theme.teal).textCase(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
-        .formStyle(.grouped)
+        .diarySettingsForm()
         .navigationTitle(lang.moderationTitle)
         .disabled(busy || store.accountBusy)
-        .overlay { if busy { ProgressView() } }
+        .interactiveDismissDisabled(busy)
         .task(id: store.avatarOwnerID) { await refresh() }
         .alert(lang("차단을 해제할까요?", "ブロックを解除しますか？", "Unblock this person?"),
                isPresented: Binding(get: { unblocking != nil }, set: { if !$0 { unblocking = nil } }),
@@ -109,6 +131,50 @@ struct DiaryModerationView: View {
         }
     }
 
+    private var empty: some View {
+        VStack(spacing: 14) {
+            StickerImage(kind: "heart").frame(width: 64, height: 64).accessibilityHidden(true)
+            DiaryHeading(lang("아직 참여자가 없어요", "まだメンバーがいません", "No other members yet"))
+                .foregroundStyle(Theme.ink)
+                .accessibilityIdentifier("moderation.empty")
+            Text(lang("함께 일기를 쓰는 사람이 생기면 여기에서 신고하거나 차단할 수 있어요.",
+                      "一緒に日記を書くメンバーが増えると、ここから通報やブロックができます。",
+                      "When you share a diary, you can report or block other members here."))
+                .font(.subheadline).foregroundStyle(Theme.muted)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity).padding(.vertical, 36)
+    }
+
+    private func blockedRow(_ member: SharedMember) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                MemberLabel(member: member, person: nil).fixedSize()
+                Spacer(minLength: 12)
+                unblockButton(member).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                MemberLabel(member: member, person: nil)
+                unblockButton(member)
+            }
+        }
+    }
+
+    private func unblockButton(_ member: SharedMember) -> some View {
+        Button { unblocking = member } label: {
+            HStack {
+                if pendingUID == member.uid { ProgressView().controlSize(.small) }
+                Text(lang.unblockTitle).font(.subheadline.bold()).foregroundStyle(Theme.teal)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .background(Theme.linen, in: Capsule())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(lang("\(member.name) 차단 해제", "\(member.name)のブロックを解除", "Unblock \(member.name)"))
+        .accessibilityIdentifier("moderation.unblock")
+    }
+
     private func refresh() async {
         do {
             try await store.refreshBlockedUsers()
@@ -120,10 +186,10 @@ struct DiaryModerationView: View {
 
     private func unblock(_ member: SharedMember) {
         guard let uid = store.avatarOwnerID, !busy else { return }
-        busy = true
+        pendingUID = member.uid
         failure = nil
         Task {
-            defer { busy = false }
+            defer { pendingUID = nil }
             do {
                 try await store.changeBlock(targetUID: member.uid, uid: uid, in: nil)
             } catch { failure = error.diaryMessage(lang) }
@@ -132,6 +198,8 @@ struct DiaryModerationView: View {
 }
 
 private struct DiaryMemberActions: View {
+    private enum Submission { case report, block }
+
     @ObservedObject var store: DiaryStore
     let lang: Language
     let id: UUID
@@ -142,51 +210,58 @@ private struct DiaryMemberActions: View {
     @State private var details = ""
     @State private var reported = false
     @State private var confirming = false
-    @State private var busy = false
+    @State private var sending: Submission?
     @State private var failure: String?
+
+    private var busy: Bool { sending != nil }
 
     var body: some View {
         Form {
-            if let book = store.book(id), book.sharing?.userID == uid {
+            if let book = store.book(id), let shared = book.sharing, shared.userID == uid {
+                Section {
+                    MemberLabel(member: member, person: shared.people[member.uid], subtitle: book.title)
+                }
                 Section {
                     if reported {
                         Label(lang("신고가 접수됐어요.", "通報を受け付けました。", "Report submitted."),
                               systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(Theme.teal)
+                            .font(.headline).foregroundStyle(Theme.teal)
                             .accessibilityIdentifier("moderation.reported")
                     } else {
                         reportFields
                     }
-                } header: {
-                    Text(book.title)
-                } footer: {
-                    Text(lang("신고하면 운영자에게 계정과 일기 식별자, 신고 사유와 설명이 전달돼요. 사진은 첨부하지 않아요. 차단은 별도로 선택해 주세요.",
-                              "運営者にアカウントと日記の識別子、通報理由、説明を送信します。写真は添付されません。ブロックは別途選択できます。",
-                              "Your report sends account and diary IDs, the reason and your description to the operator. No photos are attached. Blocking is a separate choice."))
                 }
                 Section {
                     Button(role: .destructive) { confirming = true } label: {
-                        Label(lang.blockTitle, systemImage: "person.crop.circle.badge.minus")
+                        HStack {
+                            if sending == .block { ProgressView() }
+                            Label(lang.blockTitle, systemImage: "person.crop.circle.badge.minus")
+                                .font(.body.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
+                    .tint(.red)
                     .accessibilityIdentifier("moderation.block")
                 } footer: {
-                    Text(lang("차단한 사람과 함께 쓰는 모든 일기가 내 목록에서 숨겨지고 알림과 동기화가 멈춰요. 설정에서 차단을 해제할 수 있어요.",
-                              "ブロックした人との共同日記はすべて自分の一覧で非表示になり、通知と同期が停止します。設定から解除できます。",
+                    Text(lang("차단하면 이 사람과 함께 쓰는 모든 일기가 내 목록에서 숨겨지고 알림과 동기화가 멈춰요. 설정에서 차단을 해제할 수 있어요.",
+                              "ブロックすると、その人との共同日記はすべて自分の一覧で非表示になり、通知と同期が停止します。設定から解除できます。",
                               "Blocking hides all diaries you share with this person and pauses their notifications and syncing for you. You can unblock in Settings."))
+                        .foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .formStyle(.grouped)
+        .diarySettingsForm()
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(member.name)
         .disabled(busy || store.accountBusy)
-        .overlay { if busy { ProgressView() } }
+        .navigationBarBackButtonHidden(busy)
         .interactiveDismissDisabled(busy)
         .onChange(of: store.book(id)?.sharing?.base.members.contains { $0.uid == member.uid }) { _, present in
             if present != true { dismiss() }
         }
         .alert(lang("\(member.name)님을 차단할까요?", "\(member.name)さんをブロックしますか？", "Block \(member.name)?"),
                isPresented: $confirming) {
-            Button(lang.blockTitle, role: .destructive) { submit(blocking: true) }
+            Button(lang.blockTitle, role: .destructive) { submit(.block) }
             Button(lang.cancelSafety, role: .cancel) {}
         } message: {
             Text(lang("서로 초대할 수 없게 됩니다. 상대방을 포함한 기존 참여자는 계속 공동 일기를 볼 수 있어요. 내 미전송 내용은 차단을 해제하면 동기화돼요.",
@@ -200,33 +275,87 @@ private struct DiaryMemberActions: View {
     }
 
     @ViewBuilder private var reportFields: some View {
-        Picker(lang("신고 사유", "通報理由", "Reason"), selection: $reason) {
-            ForEach(DiaryReportReason.allCases, id: \.self) { Text($0.title(lang)).tag($0) }
+        let valid = DiaryReportReason.validDetails(details)
+        let reasonTitle = lang("신고 사유", "通報理由", "Reason")
+        Menu {
+            Picker(reasonTitle, selection: $reason) {
+                ForEach(DiaryReportReason.allCases, id: \.self) { Text($0.title(lang)).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(reasonTitle).font(.headline).foregroundStyle(Theme.ink)
+                    Text(reason.title(lang)).font(.body).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.subheadline.bold())
+            }
+            .foregroundStyle(Theme.teal)
+            .multilineTextAlignment(.leading)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .menuIndicator(.hidden)
+        .accessibilityLabel(reasonTitle)
+        .accessibilityValue(reason.title(lang))
         .accessibilityIdentifier("moderation.reason")
-        TextField(lang("설명 (선택, 500자 이내)", "説明（任意・500文字以内）", "Description (optional, up to 500 characters)"),
-                  text: $details, axis: .vertical)
-            .lineLimit(2...5)
-            .privacySensitive()
-            .accessibilityIdentifier("moderation.details")
-        if !DiaryReportReason.validDetails(details) {
-            Text(lang("설명을 더 짧게 적어 주세요.", "説明を短くしてください。", "Please shorten the description."))
-                .font(.footnote).foregroundStyle(Theme.coral)
+
+        VStack(alignment: .leading, spacing: 8) {
+            let description = lang("설명 (선택)", "説明（任意）", "Description (optional)")
+            let heading = Text(description).font(.headline).foregroundStyle(Theme.ink)
+            let count = Text("\(details.count) / 500").font(.footnote.monospacedDigit()).foregroundStyle(Theme.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    heading.fixedSize()
+                    Spacer(minLength: 4)
+                    count.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    count
+                }
+            }
+            TextField(lang("어떤 일이 있었나요?", "何がありましたか？", "What happened?"), text: $details, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(2...5)
+                .foregroundStyle(Theme.ink)
+                .privacySensitive()
+                .accessibilityLabel(description)
+                .accessibilityHint(lang("500자 이내로 적어 주세요.", "500文字以内で入力してください。", "Use up to 500 characters."))
+                .accessibilityIdentifier("moderation.details")
+            if !valid {
+                Label(lang("설명을 더 짧게 적어 주세요.", "説明を短くしてください。", "Please shorten the description."),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(Theme.ink)
+            }
         }
-        Button { submit(blocking: false) } label: {
-            Label(lang("신고 보내기", "通報を送信", "Send report"), systemImage: "flag")
+        VStack(alignment: .leading, spacing: 12) {
+            Text(lang("신고하면 운영자에게 계정과 일기 식별자, 신고 사유와 설명이 전달돼요. 사진은 첨부하지 않아요. 차단은 별도로 선택해 주세요.",
+                      "運営者にアカウントと日記の識別子、通報理由、説明を送信します。写真は添付されません。ブロックは別途選択できます。",
+                      "Your report sends account and diary IDs, the reason and your description to the operator. No photos are attached. Blocking is a separate choice."))
+                .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            Button { submit(.report) } label: {
+                HStack {
+                    if sending == .report { ProgressView().tint(.white) }
+                    Label(lang("신고 보내기", "通報を送信", "Send report"), systemImage: "flag")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(ActionPill(tint: Theme.teal))
+            .disabled(!valid)
+            .accessibilityIdentifier("moderation.report")
         }
-        .disabled(!DiaryReportReason.validDetails(details))
-        .accessibilityIdentifier("moderation.report")
+        .padding(.vertical, 6)
     }
 
-    private func submit(blocking: Bool) {
+    private func submit(_ action: Submission) {
         guard !busy else { return }
-        busy = true
+        sending = action
         Task {
-            defer { busy = false }
+            defer { sending = nil }
             do {
-                if blocking {
+                if action == .block {
                     try await store.changeBlock(targetUID: member.uid, uid: uid, in: id)
                 } else {
                     try await store.sendReport(id: id, targetUID: member.uid, uid: uid, reason: reason, details: details)

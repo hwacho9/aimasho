@@ -249,10 +249,17 @@ struct LibraryEditor: View {
                 NavigationLink {
                     DiaryModerationView(store: store, lang: lang, bookID: book.id)
                 } label: {
-                    Label(lang("참여자 신고 및 차단", "メンバーの通報とブロック", "Report or block a member"),
-                          systemImage: "person.crop.circle.badge.minus")
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                    HStack(spacing: 12) {
+                        Image(systemName: "shield").frame(width: 40)
+                        Text(lang("참여자 신고 및 차단", "メンバーの通報とブロック", "Report or block a member"))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.subheadline.bold())
+                    }
+                    .font(.body.weight(.semibold)).foregroundStyle(Theme.teal)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .frame(minHeight: 48)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("album.moderation")

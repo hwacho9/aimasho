@@ -366,15 +366,17 @@ struct SettingsSheet: View {
                 }
                 #if os(iOS)
                 DiaryNotificationSettings(store: store, lang: lang)
-                if DiaryAnalytics.shared.isAvailable {
-                    Section { DiaryPrivacyButton(lang: lang) }
-                }
                 #endif
-                DiaryModerationSettings(store: store, lang: lang)
+                Section(lang("개인정보 및 안전", "プライバシーと安全", "Privacy and safety")) {
+                    #if os(iOS)
+                    if DiaryAnalytics.shared.isAvailable { DiaryPrivacyButton(lang: lang) }
+                    #endif
+                    DiaryModerationSettings(store: store, lang: lang)
+                }
                 DiaryLegalSettings(lang: lang)
                 DiaryDeletionSettings(store: store, lang: lang, saved: hasSavedAccount)
             }
-            .formStyle(.grouped)
+            .diarySettingsForm()
             .diaryScreen(.settings)
             .task(id: store.appleAccount) {
                 // A guest who only previewed an invitation has no shared books.
