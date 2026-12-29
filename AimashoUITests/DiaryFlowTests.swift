@@ -1111,9 +1111,10 @@ final class DiaryFlowTests: DiaryScreenTestCase {
         tap("sharing.join", in: app)
         XCTAssertTrue(app.buttons["diary.shared"].waitForExistence(timeout: 8))
         tap("diary.photo.12:45", in: app)
-        XCTAssertTrue(app.staticTexts["写真を削除できるのは投稿した人だけです。"].waitForExistence(timeout: 5))
+        let ownerOnly = app.staticTexts["日時や場所を変更したり写真を削除したりできるのは投稿した人だけです。"]
+        XCTAssertTrue(ownerOnly.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["photo.delete"].exists)
-        tap("閉じる", in: app)
+        tap("detail.close", in: app)
         tap("diary.page.delete", in: app)
         let protected = app.alerts.firstMatch
         XCTAssertTrue(protected.waitForExistence(timeout: 5))
