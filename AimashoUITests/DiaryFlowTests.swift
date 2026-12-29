@@ -777,12 +777,6 @@ final class DiaryFlowTests: DiaryScreenTestCase {
         if let pushDiary { app.launchEnvironment["AIMASHO_UI_PUSH_DIARY"] = pushDiary.uuidString }
         app.open(try XCTUnwrap(URL(string: "https://aimasho-invite.web.app/join#" + token)))
         acceptRequiredConsent(in: app)
-        if pushDiary != nil {
-            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            let allow = NSPredicate(format: "label IN %@", ["Allow", "許可", "허용"])
-            let permission = springboard.alerts.buttons.matching(allow).firstMatch
-            if permission.waitForExistence(timeout: 3) { permission.tap() }
-        }
         let name = app.textFields["sharing.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 12))
         enterFriendTestName("Nao\n", in: name, app: app)
@@ -893,6 +887,26 @@ final class DiaryFlowTests: DiaryScreenTestCase {
     }
 
     @MainActor
+    private func enableSimulatorNotifications(in app: XCUIApplication) {
+        tap("home.settings", in: app)
+        let toggle = app.switches["settings.diaryNotifications"].firstMatch
+        revealSetting(toggle, in: app)
+        XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        // The OS remembers authorization between tests on the same simulator.
+        if toggle.value as? String != "1" {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let allow = NSPredicate(format: "label IN %@", ["Allow", "許可", "허용"])
+            let permission = springboard.alerts.buttons.matching(allow).firstMatch
+            if permission.waitForExistence(timeout: 5) { permission.tap() }
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        }
+        tap("settings.done", in: app)
+        XCTAssertTrue(app.buttons["home.activity"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testSystemPhotoNotificationOpensMovedPhoto() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let diary = env["AIMASHO_UI_PUSH_DIARY"].flatMap(UUID.init(uuidString:)),
@@ -901,7 +915,7 @@ final class DiaryFlowTests: DiaryScreenTestCase {
         }
         let (app, owner, _, id) = try await joinAlbumWithTwoFriends(pushDiary: diary)
         tap("diary.home", in: app)
-        XCTAssertTrue(app.buttons["home.activity"].waitForExistence(timeout: 5))
+        enableSimulatorNotifications(in: app)
         XCUIDevice.shared.press(.home)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).jpegData(withCompressionQuality: 0.8) { ctx in
             UIColor.systemTeal.setFill()
@@ -940,12 +954,8 @@ final class DiaryFlowTests: DiaryScreenTestCase {
         app.launchEnvironment[key] = id
         app.launchEnvironment["AIMASHO_EMULATOR_HOST"] = "127.0.0.1"
         app.launch()
+        enableSimulatorNotifications(in: app)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = NSPredicate(format: "label IN %@", ["Allow", "許可", "허용"])
-        if springboard.alerts.firstMatch.waitForExistence(timeout: 4) {
-            springboard.alerts.buttons.matching(allow).firstMatch.tap()
-        }
-        XCTAssertTrue(app.buttons["home.activity"].waitForExistence(timeout: 8))
         XCUIDevice.shared.press(.home)
         let banner = springboard.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "DiaryRoll simulator notification")).firstMatch
