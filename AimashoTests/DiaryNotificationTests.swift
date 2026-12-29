@@ -298,7 +298,7 @@ final class DiaryNotificationTests: XCTestCase {
 
     #if os(iOS)
     @MainActor
-    func testFirstRequestDoesNotNeedAnAccountAndDoesNotRepeatOnForeground() async throws {
+    func testStartupDoesNotPromptAndExplicitOptInNeedsNoAccount() async throws {
         let suite = "test.notifications.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -315,17 +315,22 @@ final class DiaryNotificationTests: XCTestCase {
         await alerts.refresh(store: store, lang: .en)
         XCTAssertFalse(alerts.ready)
         XCTAssertEqual(requests, 0)
-        async let first: Void = alerts.prepare(uid: nil)
-        async let foreground: Void = alerts.prepare(uid: nil)
+        async let first: Void = alerts.prepare()
+        async let foreground: Void = alerts.prepare()
         _ = await (first, foreground)
         XCTAssertTrue(alerts.ready)
+        XCTAssertEqual(requests, 0)
+        await alerts.refresh(store: store, lang: .en)
+        XCTAssertFalse(alerts.enabled)
+        XCTAssertEqual(requests, 0)
+        await alerts.refresh(store: store, lang: .en, requested: true)
         XCTAssertEqual(requests, 1)
         await alerts.refresh(store: store, lang: .en)
         XCTAssertTrue(alerts.enabled)
         await alerts.refresh(store: store, lang: .en, requested: false)
         XCTAssertFalse(alerts.enabled)
         let relaunched = DiaryNotifications(preferences: defaults, permission: permission)
-        await relaunched.prepare(uid: nil)
+        await relaunched.prepare()
         await relaunched.refresh(store: store, lang: .en)
         XCTAssertFalse(relaunched.enabled)
         await relaunched.refresh(store: store, lang: .en, requested: true)
@@ -350,11 +355,13 @@ final class DiaryNotificationTests: XCTestCase {
             return false
         })
         let alerts = DiaryNotifications(preferences: defaults, permission: permission)
-        await alerts.prepare(uid: nil)
+        await alerts.prepare()
         XCTAssertTrue(alerts.ready)
+        XCTAssertFalse(alerts.denied)
+        await alerts.refresh(store: store, lang: .ja, requested: true)
         XCTAssertTrue(alerts.denied)
         let relaunched = DiaryNotifications(preferences: defaults, permission: permission)
-        await relaunched.prepare(uid: nil)
+        await relaunched.prepare()
         await relaunched.refresh(store: store, lang: .ja)
         XCTAssertTrue(relaunched.denied)
         XCTAssertFalse(relaunched.enabled)
@@ -379,8 +386,8 @@ final class DiaryNotificationTests: XCTestCase {
             status = .authorized
             return true
         }))
-        await alerts.prepare(uid: nil)
-        await alerts.refresh(store: store, lang: .ko)
+        await alerts.prepare()
+        await alerts.refresh(store: store, lang: .ko, requested: true)
         XCTAssertTrue(alerts.failed)
         XCTAssertFalse(alerts.denied)
         XCTAssertTrue(alerts.ready)

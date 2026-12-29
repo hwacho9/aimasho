@@ -9,7 +9,7 @@ struct DiaryDeletionSettings: View {
     let saved: Bool
 
     var body: some View {
-        if let client = store.service as? FirebaseDiaryService, saved || store.avatarOwnerID != nil {
+        if let client = store.accountService, saved || store.avatarOwnerID != nil {
             Section {
                 NavigationLink {
                     DiaryAccountDeletionView(store: store, client: client, lang: lang)

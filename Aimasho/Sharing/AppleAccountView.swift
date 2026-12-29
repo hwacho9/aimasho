@@ -48,9 +48,23 @@ extension DiaryStore {
     }
 }
 
+// Present from the host screen. A Section inside a lazy settings Form can have
+// multiple presenters or lose its presentation while the sheet is opening.
+extension View {
+    func appleConsentSheet(_ presented: Binding<Bool>, store: DiaryStore, lang: Language) -> some View {
+        sheet(isPresented: presented) {
+            DiaryConsentView(lang: lang, purpose: store.appleAccount == nil ? .apple : .renewal, onAccept: {
+                store.acceptConsent()
+                presented.wrappedValue = false
+            }, onCancel: { presented.wrappedValue = false })
+        }
+    }
+}
+
 struct AppleAccountSection: View {
     @ObservedObject var store: DiaryStore
     let lang: Language
+    let showConsent: () -> Void
     var signedIn: (() -> Void)? = nil
     @State private var challenge: AppleChallenge?
     @State private var notice: AccountNotice?
@@ -69,7 +83,7 @@ struct AppleAccountSection: View {
 
     @ViewBuilder private var controls: some View {
         Group {
-            if store.appleClient == nil {
+            if store.appleAccountService == nil {
                 Label(lang("이 빌드에서는 기기에만 저장해요.", "このビルドでは端末にのみ保存します。", "This version saves diaries only on this device."),
                       systemImage: "iphone")
                     .accessibilityIdentifier("account.unconfigured")
@@ -87,17 +101,23 @@ struct AppleAccountSection: View {
                 Label(lang("Apple로 로그인됨", "Appleでサインイン済み", "Signed in with Apple"), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Theme.teal)
                     .accessibilityIdentifier("account.connected")
-                Button {
-                    DiaryAnalytics.shared.action(.accountRestore)
-                    Task { await restore(manual: true) }
-                } label: {
-                    Label(lang("동기화한 일기 불러오기", "同期した日記を復元", "Restore synced diaries"), systemImage: "icloud.and.arrow.down")
-                }.accessibilityIdentifier("account.restore")
+                if store.requiresConsent {
+                    reviewButton
+                } else {
+                    Button {
+                        DiaryAnalytics.shared.action(.accountRestore)
+                        Task { await restore(manual: true) }
+                    } label: {
+                        Label(lang("동기화한 일기 불러오기", "同期した日記を復元", "Restore synced diaries"), systemImage: "icloud.and.arrow.down")
+                    }.accessibilityIdentifier("account.restore")
+                }
                 Button(lang("로그아웃", "サインアウト", "Sign out"), role: .destructive) {
                     DiaryAnalytics.shared.action(.accountLogoutPrompt)
                     confirmLogout = true
                 }
                 .accessibilityIdentifier("account.logout")
+            } else if store.requiresConsent {
+                reviewButton
             } else if let mode {
                 if needsConsent {
                     Picker(lang("계정 연결", "アカウント連携", "Link account"), selection: Binding(
@@ -181,6 +201,19 @@ struct AppleAccountSection: View {
         }
     }
 
+    private var reviewButton: some View {
+        Button(action: showConsent) {
+            Text(store.appleAccount == nil
+                 ? lang("로그인·가입 시작하기", "ログイン・新規登録へ", "Sign in or create an account")
+                 : lang("약관 확인하기", "規約を確認", "Review terms"))
+                .font(.system(.body, design: .rounded).weight(.bold))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        .buttonStyle(ActionPill(tint: Theme.teal))
+        .accessibilityIdentifier("account.start")
+    }
+
     var body: some View {
         Group {
             if signedIn != nil {
@@ -191,7 +224,7 @@ struct AppleAccountSection: View {
                 } header: {
                     Text(lang("내 계정", "アカウント", "Account"))
                 } footer: {
-                    if store.appleClient != nil {
+                    if store.appleAccountService != nil {
                         Text(lang("다른 기기에서는 동기화한 일기만 복원할 수 있어요. 앱을 삭제하면 기기에만 저장한 일기는 지워져요.",
                                   "ほかの端末で復元できるのは同期した日記だけです。アプリを削除すると、この端末だけに保存した日記は消えます。",
                                   "Only synced diaries can be restored on another device. Deleting the app erases diaries stored only on this device."))
@@ -240,10 +273,10 @@ struct AppleAccountSection: View {
     @MainActor private func prepare() async {
         notice = nil
         do {
-            store.appleAccount = try await store.appleClient?.appleAccount()
+            store.appleAccount = try await store.appleAccountService?.appleAccount()
             ready = true
             if store.indexNeedsRetry && !store.restoringBooks { notice = .retry }
-            if store.appleAccount?.needsLogin == false { signedIn?() }
+            if !store.requiresConsent, store.appleAccount?.needsLogin == false { signedIn?() }
         } catch {
             notice = .loginFailure
         }
@@ -503,6 +536,8 @@ struct DiaryWelcome: View {
     let selectLanguage: (Language) -> Void
     let guest: () -> Void
     let signedIn: () -> Void
+    @State private var document: DiaryLegalDocument?
+    @State private var reviewing = false
 
     var body: some View {
         GeometryReader { bounds in
@@ -540,7 +575,7 @@ struct DiaryWelcome: View {
                             .font(.subheadline).foregroundStyle(Theme.muted)
                             .padding(.bottom, 12)
                     }
-                    AppleAccountSection(store: store, lang: lang, signedIn: signedIn)
+                    AppleAccountSection(store: store, lang: lang, showConsent: { reviewing = true }, signedIn: signedIn)
                     Button {
                         DiaryAnalytics.shared.action(.welcomeGuest)
                         guest()
@@ -553,6 +588,14 @@ struct DiaryWelcome: View {
                     .disabled(store.accountBusy)
                     .accessibilityIdentifier("welcome.guest")
                     .padding(.top, 6)
+                    HStack(spacing: 18) {
+                        ForEach([DiaryLegalDocument.terms, .privacy], id: \.self) { item in
+                            Button(item.title(lang)) { document = item }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("welcome.\(item.rawValue)")
+                        }
+                    }
+                    .font(.footnote.weight(.medium)).foregroundStyle(Theme.teal)
                 }
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.ink)
@@ -565,6 +608,18 @@ struct DiaryWelcome: View {
         }
         .background { Theme.paper.overlay { PaperTexture(grid: true).opacity(0.65) }.ignoresSafeArea() }
         .diaryScreen(.welcome)
+        .appleConsentSheet($reviewing, store: store, lang: lang)
+        .sheet(item: $document) { item in
+            NavigationStack {
+                DiaryLegalReader(document: item, lang: lang)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(lang("닫기", "閉じる", "Close")) { document = nil }
+                        }
+                    }
+            }
+            .diarySheet()
+        }
     }
 }
 

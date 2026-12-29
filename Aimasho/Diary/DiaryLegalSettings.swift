@@ -1,12 +1,14 @@
 import SwiftUI
 
-enum DiaryLegalDocument: String, CaseIterable {
-    case terms, privacy
+enum DiaryLegalDocument: String, CaseIterable, Identifiable {
+    var id: String { rawValue }
+    case terms, privacy, collection
 
     func title(_ lang: Language) -> String {
         switch self {
         case .terms: lang("이용약관", "利用規約", "Terms of Use")
         case .privacy: lang("개인정보 처리방침", "プライバシーポリシー", "Privacy Policy")
+        case .collection: lang("개인정보 수집·이용", "個人情報の取得・利用", "Data collection and use")
         }
     }
 
@@ -33,7 +35,7 @@ struct DiaryLegalSettings: View {
 
     var body: some View {
         Section(lang("약관 및 정책", "規約とポリシー", "Terms and policies")) {
-            ForEach(DiaryLegalDocument.allCases, id: \.self) { document in
+            ForEach([DiaryLegalDocument.terms, .privacy], id: \.self) { document in
                 NavigationLink {
                     DiaryLegalReader(document: document, lang: lang)
                 } label: {
@@ -50,7 +52,7 @@ struct DiaryLegalSettings: View {
     }
 }
 
-private struct DiaryLegalReader: View {
+struct DiaryLegalReader: View {
     let document: DiaryLegalDocument
     let lang: Language
 
@@ -89,6 +91,7 @@ private struct DiaryLegalReader: View {
                     }
                 }
                 .foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.leading)
                 .textSelection(.enabled)
                 .frame(maxWidth: 640, alignment: .leading)
                 .padding(22)

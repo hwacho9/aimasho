@@ -90,6 +90,16 @@ struct SharingView: View {
     }
 
     var body: some View {
+        if store.requiresConsent {
+            DiaryConsentView(lang: lang, purpose: store.appleAccount == nil ? .sharing : .renewal,
+                             onAccept: store.acceptConsent, onCancel: { dismiss() })
+        } else {
+            sharingContent
+        }
+    }
+
+    // Mount the preview task only after a decision, including deep links and editor sheets.
+    private var sharingContent: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {

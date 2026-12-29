@@ -1,0 +1,23 @@
+Consent to collect and use data
+DiaryRoll collects and uses the information below to create and protect accounts, check invitations and sync shared diaries. Analytics and push notifications are separate choices.
+
+Your right to decline
+You can decline. You will not be able to sign in with Apple, preview invitations or share diaries. You can still use private diaries on this device.
+
+Authentication and recovery
+To verify and restore accounts and prevent abuse, we use Firebase user IDs, credentials, IP addresses, device request information, request counts and shared diary lists. Signing in with Apple also uses an Apple identifier and credentials. Previewing an invitation as a guest can create an anonymous account.
+
+Invitations and shared diaries
+To verify access and sync changes, we use invitations and responses, expiry times, diary and member IDs, display names and chosen profile pictures. We store titles, dates, time zones, photo copies, times, place names, notes, stickers, layouts and edits for shared diaries on the server. New members can see previous entries.
+
+Activity and safety
+To display activity, we use event types and times, hashed account IDs, diary and photo IDs and page information. Reports include both account IDs, the diary ID, reason, optional description, submission time and review status. Blocking uses account IDs and the other person’s display name.
+
+Processing locations
+Google Firebase Authentication operates in the US. Cloud Functions processes shared diary requests in Tokyo, Japan. Cloud Firestore stores shared material in the US.
+
+How long we keep data
+We keep your account and profile until account deletion, and shared material until you delete it or your account. Invitations last 24 hours. Expired records are cleared during reads or updates. Blocks last until lifted. Reports have no automatic expiry. Deleting either account removes related reports and blocks. Firebase may retain authentication IP logs for a few weeks and other authentication information for up to 180 days after deletion starts.
+
+What remains after deletion
+Choose Delete account in Settings. This removes shared diaries you created and photos and notes you added to other diaries. Shared titles, stickers, page locations and saved copies may remain. We retain diary IDs and hashes of remaining member IDs to prevent deleted diaries from reappearing. Account and request token hashes become eligible for removal two hours after deletion finishes.

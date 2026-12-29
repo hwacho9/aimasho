@@ -1,7 +1,85 @@
 import XCTest
 import UIKit
 
-final class DiaryFlowTests: XCTestCase {
+class DiaryScreenTestCase: XCTestCase {
+    @MainActor
+    func snapshot(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    func tap(_ name: String, in app: XCUIApplication) {
+        let button = app.buttons[name].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 8), name)
+        if button.isHittable && button.isEnabled {
+            button.tap()
+            return
+        }
+        let usable = NSPredicate(format: "isHittable == true AND isEnabled == true")
+        let ready = XCTNSPredicateExpectation(predicate: usable, object: button)
+        if XCTWaiter.wait(for: [ready], timeout: 2) != .completed {
+            let scroll = app.scrollViews.containing(.button, identifier: name).firstMatch
+            if scroll.exists {
+                if button.frame.midY > scroll.frame.midY { scroll.swipeUp() }
+                else { scroll.swipeDown() }
+            }
+            let visible = XCTNSPredicateExpectation(predicate: usable, object: button)
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, name)
+        }
+        button.tap()
+    }
+
+    @MainActor
+    func revealSetting(_ row: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["settings.done"].waitForExistence(timeout: 6))
+        // Form loads rows lazily. The privacy row may appear just below the
+        // visible area after the first swipe, especially with Japanese text.
+        for _ in 0..<2 {
+            if row.exists && row.isHittable && row.frame.maxY <= app.frame.maxY - 50 { return }
+            app.swipeUp()
+            if row.wait(for: \.isHittable, toEqual: true, timeout: 2) { return }
+        }
+        XCTFail("Setting did not scroll into view: \(row)")
+    }
+
+    @MainActor
+    func openPrivacy(in app: XCUIApplication) {
+        let row = app.buttons["settings.privacy"].firstMatch
+        revealSetting(row, in: app)
+        row.tap()
+    }
+
+    @MainActor
+    func appleButton(in app: XCUIApplication) -> XCUIElement {
+        // Some iOS versions expose the native button's label instead of SwiftUI's identifier.
+        let predicate = NSPredicate(format: "identifier == 'account.apple' OR label IN %@",
+                                    ["Apple로 계속하기", "Appleで続ける", "Continue with Apple"])
+        return app.buttons.matching(predicate).firstMatch
+    }
+
+    @MainActor
+    func welcomeApp(language: String) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let locales = ["ja": "ja_JP", "ko": "ko_KR", "en": "en_US"]
+        app.launchArguments = ["-uiTestDiary", "-uiTestWelcome", "-AppleLanguages", "(\(language))",
+                               "-AppleLocale", locales[language]!]
+        app.launchEnvironment["AIMASHO_WELCOME_TEST_ID"] = UUID().uuidString
+        return app
+    }
+
+    @MainActor
+    func acceptRequiredConsent(in app: XCUIApplication) {
+        tap("consent.terms", in: app)
+        tap("consent.collection", in: app)
+        tap("consent.continue", in: app)
+    }
+}
+
+final class DiaryFlowTests: DiaryScreenTestCase {
     @MainActor
     private func launch(withParticipants: Bool = false, withSamples: Bool = false, language: String = "ko") -> XCUIApplication {
         continueAfterFailure = false
@@ -24,75 +102,6 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
-    private func snapshot(_ name: String, in app: XCUIApplication) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
-    @MainActor
-    private func tap(_ name: String, in app: XCUIApplication) {
-        let button = app.buttons[name].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 8), name)
-        if button.isHittable && button.isEnabled {
-            button.tap()
-            return
-        }
-        let usable = NSPredicate(format: "isHittable == true AND isEnabled == true")
-        let ready = XCTNSPredicateExpectation(predicate: usable, object: button)
-        if XCTWaiter.wait(for: [ready], timeout: 2) != .completed {
-            let scroll = app.scrollViews.containing(.button, identifier: name).firstMatch
-            if scroll.exists {
-                if button.frame.midY > scroll.frame.midY { scroll.swipeUp() }
-                else { scroll.swipeDown() }
-            }
-            let visible = XCTNSPredicateExpectation(predicate: usable, object: button)
-            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, name)
-        }
-        button.tap()
-    }
-
-    @MainActor
-    private func revealSetting(_ row: XCUIElement, in app: XCUIApplication) {
-        XCTAssertTrue(app.buttons["settings.done"].waitForExistence(timeout: 6))
-        // Form loads rows lazily. The privacy row may appear just below the
-        // visible area after the first swipe, especially with Japanese text.
-        for _ in 0..<2 {
-            if row.exists && row.isHittable && row.frame.maxY <= app.frame.maxY - 50 { return }
-            app.swipeUp()
-            if row.wait(for: \.isHittable, toEqual: true, timeout: 2) { return }
-        }
-        XCTFail("Setting did not scroll into view: \(row)")
-    }
-
-    @MainActor
-    private func openPrivacy(in app: XCUIApplication) {
-        let row = app.buttons["settings.privacy"].firstMatch
-        revealSetting(row, in: app)
-        row.tap()
-    }
-
-    @MainActor
-    private func appleButton(in app: XCUIApplication) -> XCUIElement {
-        // Some iOS versions expose the native button's label instead of SwiftUI's identifier.
-        let predicate = NSPredicate(format: "identifier == 'account.apple' OR label IN %@",
-                                    ["Apple로 계속하기", "Appleで続ける", "Continue with Apple"])
-        return app.buttons.matching(predicate).firstMatch
-    }
-
-    @MainActor
-    private func welcomeApp(language: String) -> XCUIApplication {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        let locales = ["ja": "ja_JP", "ko": "ko_KR", "en": "en_US"]
-        app.launchArguments = ["-uiTestDiary", "-uiTestWelcome", "-AppleLanguages", "(\(language))",
-                               "-AppleLocale", locales[language]!]
-        app.launchEnvironment["AIMASHO_WELCOME_TEST_ID"] = UUID().uuidString
-        return app
-    }
-
-    @MainActor
     private func launchWelcome(language: String) -> XCUIApplication {
         let app = welcomeApp(language: language)
         app.launch()
@@ -100,7 +109,7 @@ final class DiaryFlowTests: XCTestCase {
         XCTAssertTrue(guest.waitForExistence(timeout: 10))
         XCTAssertTrue(guest.isEnabled)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "DiaryRoll")).firstMatch.exists)
-        let apple = appleButton(in: app)
+        let apple = app.buttons["account.start"]
         XCTAssertTrue(apple.waitForExistence(timeout: 5))
         XCTAssertTrue(apple.isEnabled)
         XCTAssertFalse(app.buttons["home.capture"].exists)
@@ -256,7 +265,11 @@ final class DiaryFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["home.capture"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["welcome.guest"].exists)
         tap("home.settings", in: app)
-        XCTAssertTrue(appleButton(in: app).waitForExistence(timeout: 5))
+        tap("account.start", in: app)
+        XCTAssertTrue(app.buttons["consent.terms"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["consent.continue"].isEnabled)
+        tap("consent.cancel", in: app)
+        XCTAssertTrue(app.buttons["account.start"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -270,17 +283,23 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testAnalyticsAtFirstLaunchAndWithdrawalWithoutSwitch() {
+    private func optInFromSettings() -> XCUIApplication {
         let app = welcomeApp(language: "en")
         app.launchArguments.append("-uiTestAnalytics")
         app.launch()
-        let prompt = app.alerts["Allow app analytics?"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
-        snapshot("analytics-first-en", in: app)
-        prompt.buttons["Allow"].tap()
         tap("welcome.guest", in: app)
         tap("home.settings", in: app)
         XCTAssertFalse(app.switches["settings.analytics"].exists)
+        openPrivacy(in: app)
+        let disabled = app.alerts["App analytics is off"]
+        XCTAssertTrue(disabled.waitForExistence(timeout: 4))
+        disabled.buttons["Allow analytics"].tap()
+        return app
+    }
+
+    @MainActor
+    func testAnalyticsOptInAndWithdrawalWithoutSwitch() {
+        let app = optInFromSettings()
         openPrivacy(in: app)
         let enabled = app.alerts["App analytics is on"]
         XCTAssertTrue(enabled.waitForExistence(timeout: 4))
@@ -289,7 +308,7 @@ final class DiaryFlowTests: XCTestCase {
         app.terminate()
         app.launch()
         tap("home.settings", in: app)
-        XCTAssertFalse(prompt.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
         openPrivacy(in: app)
         let disabled = app.alerts["App analytics is off"]
         XCTAssertTrue(disabled.waitForExistence(timeout: 4))
@@ -300,13 +319,8 @@ final class DiaryFlowTests: XCTestCase {
 
     @MainActor
     func testAnalyticsDiaryFlowWithNestedCropAndReturn() {
-        let app = welcomeApp(language: "en")
-        app.launchArguments.append("-uiTestAnalytics")
-        app.launch()
-        let allow = app.alerts["Allow app analytics?"].buttons["Allow"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 10))
-        allow.tap()
-        tap("welcome.guest", in: app)
+        let app = optInFromSettings()
+        tap("settings.done", in: app)
         tap("home.new", in: app)
         let title = app.textFields["library.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -325,20 +339,21 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testAnalyticsDeclineDoesNotBlockWelcomeAndIsRemembered() {
+    func testAnalyticsDeclineDoesNotBlockGuestAndIsRemembered() {
         let app = welcomeApp(language: "ja")
         app.launchArguments.append("-uiTestAnalytics")
         app.launch()
-        let prompt = app.alerts["利用状況の分析を許可しますか？"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
-        snapshot("analytics-first-ja", in: app)
-        prompt.buttons["許可しない"].tap()
         tap("welcome.guest", in: app)
-        XCTAssertTrue(app.buttons["home.settings"].waitForExistence(timeout: 5))
+        tap("home.sharing", in: app)
+        XCTAssertTrue(app.buttons["consent.analytics"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["consent.analytics"].isSelected)
+        snapshot("analytics-consent-ja", in: app)
+        acceptRequiredConsent(in: app)
+        tap("sharing.close", in: app)
         app.terminate()
         app.launch()
         tap("home.settings", in: app)
-        XCTAssertFalse(prompt.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertFalse(app.switches["settings.analytics"].exists)
         snapshot("analytics-settings-ja", in: app)
         openPrivacy(in: app)
@@ -372,13 +387,10 @@ final class DiaryFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testNotificationsDeniedOffersDeviceSettingsAfterDecliningAnalytics() {
+    func testNotificationsDeniedOffersDeviceSettingsWithoutAnalytics() {
         let app = welcomeApp(language: "en")
         app.launchArguments += ["-uiTestAnalytics", "-uiTestNotificationsDenied"]
         app.launch()
-        let prompt = app.alerts["Allow app analytics?"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
-        prompt.buttons["Don’t allow"].tap()
         tap("welcome.guest", in: app)
         tap("home.settings", in: app)
         let link = app.buttons["settings.notificationPermission"]
@@ -451,7 +463,7 @@ final class DiaryFlowTests: XCTestCase {
         XCTAssertEqual(app.buttons["home.settings"].label, "Settings")
         snapshot("diaryroll-home-en", in: app)
         tap("home.settings", in: app)
-        XCTAssertTrue(appleButton(in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["account.start"].waitForExistence(timeout: 5))
         snapshot("diaryroll-account-en", in: app)
         tap("settings.done", in: app)
         tap("home.new", in: app)
@@ -460,6 +472,7 @@ final class DiaryFlowTests: XCTestCase {
         XCTAssertEqual(app.buttons["library.create"].label, "Create diary")
         snapshot("diaryroll-new-en", in: app)
         tap("editor.inviteFriend", in: app)
+        acceptRequiredConsent(in: app)
         XCTAssertTrue(app.textFields["sharing.name"].waitForExistence(timeout: 5))
         snapshot("diaryroll-invite-en", in: app)
     }
@@ -501,6 +514,7 @@ final class DiaryFlowTests: XCTestCase {
         }
         snapshot("aimasho-new-ja", in: app)
         tap("editor.inviteFriend", in: app)
+        acceptRequiredConsent(in: app)
         XCTAssertTrue(app.textFields["sharing.name"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["sharing.create"].label.contains("リンク"))
     }
@@ -513,6 +527,7 @@ final class DiaryFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["welcome.guest"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["sharing.close"].exists)
         tap("welcome.guest", in: app)
+        acceptRequiredConsent(in: app)
         XCTAssertTrue(app.buttons["sharing.replaceLink"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["sharing.joinTab"].isSelected)
     }
@@ -590,6 +605,7 @@ final class DiaryFlowTests: XCTestCase {
         app.launchEnvironment["AIMASHO_EMULATOR_HOST"] = "127.0.0.1"
         app.launch()
         tap("home.sharing", in: app)
+        acceptRequiredConsent(in: app)
         let title = app.textFields["sharing.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.tap()
@@ -627,6 +643,10 @@ final class DiaryFlowTests: XCTestCase {
         tap("home.settings", in: app)
         revealSetting(app.buttons["settings.privacyPolicy"].firstMatch, in: app)
         XCTAssertFalse(app.buttons["settings.deleteAccount"].exists)
+        tap("settings.done", in: app)
+        tap("home.sharing", in: app)
+        XCTAssertTrue(app.buttons["consent.terms"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["consent.continue"].isEnabled)
     }
 
     @MainActor
@@ -638,6 +658,7 @@ final class DiaryFlowTests: XCTestCase {
         app.launchEnvironment["AIMASHO_EMULATOR_HOST"] = "127.0.0.1"
         app.launch()
         tap("home.sharing", in: app)
+        acceptRequiredConsent(in: app)
         let title = app.textFields["sharing.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.tap()
@@ -692,6 +713,7 @@ final class DiaryFlowTests: XCTestCase {
         title.tap()
         title.typeText("Friends\n")
         tap("editor.inviteFriend", in: app)
+        acceptRequiredConsent(in: app)
         let name = app.textFields["sharing.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 6))
         name.tap()
@@ -754,6 +776,7 @@ final class DiaryFlowTests: XCTestCase {
         app.launchEnvironment["AIMASHO_EMULATOR_HOST"] = "127.0.0.1"
         if let pushDiary { app.launchEnvironment["AIMASHO_UI_PUSH_DIARY"] = pushDiary.uuidString }
         app.open(try XCTUnwrap(URL(string: "https://aimasho-invite.web.app/join#" + token)))
+        acceptRequiredConsent(in: app)
         if pushDiary != nil {
             let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let allow = NSPredicate(format: "label IN %@", ["Allow", "許可", "허용"])
@@ -1067,6 +1090,7 @@ final class DiaryFlowTests: XCTestCase {
         app.launchArguments = ["-uiTestDiary", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         app.launchEnvironment["AIMASHO_EMULATOR_HOST"] = "127.0.0.1"
         app.open(link)
+        acceptRequiredConsent(in: app)
         let preview = app.staticTexts["sharing.previewTitle"]
         XCTAssertTrue(preview.waitForExistence(timeout: 10))
         XCTAssertEqual(preview.label, "Weekend")
@@ -1988,6 +2012,7 @@ final class DiaryFlowTests: XCTestCase {
         tap("photo.sample.crossing", in: app)
         tap("photo.add", in: app)
         tap("diary.shared", in: app)
+        acceptRequiredConsent(in: app)
         XCTAssertTrue(app.staticTexts["sharing.existingNotice"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["sharing.share"].exists)
         let name = app.textFields["sharing.name"]

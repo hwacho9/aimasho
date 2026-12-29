@@ -4,6 +4,9 @@ Private diaries stay on this device. Diaries you start sharing are stored on a s
 On your device
 The app can read capture time and location from camera or selected photos. It removes original GPS metadata from diary images and records the time and chosen place names separately. Private diaries, personal friend tags and decoration preferences do not sync to our server. Device backups, the photo library and exported copies are managed separately.
 
+Consent on this device
+We store the time of your latest agreement and the versions of the terms and data collection notice on this device. If you sign in with Apple, we link this record to your Firebase user ID. You can review it in Settings. Signing out or deleting the account clears the record.
+
 Account and profile
 We use Firebase user IDs, credentials, IP addresses, device request information, request counts and shared diary lists for authentication, recovery and abuse prevention. Apple sign-in uses an Apple identifier and credentials without requesting your real name or email. Shared diaries display your chosen name and picture. A guest picture may upload when you first share.
 

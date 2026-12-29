@@ -1312,6 +1312,152 @@ extension DiaryServiceTests {
 
 extension DiaryServiceTests {
     @MainActor
+    private func consentFixture() throws -> (DiaryDisk, UserDefaults) {
+        let suite = "DiaryConsentTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+        return (DiaryDisk(url: url), defaults)
+    }
+
+    @MainActor
+    func testConsentPreventsGuestSignupAndPreviewUntilAcceptedAndSurvivesRestart() async throws {
+        let (disk, defaults) = try consentFixture()
+        let personal = DiaryBook(title: "Private", date: .now, people: [0])
+        try disk.save(DiaryArchive(books: [personal]))
+        let preview = DiaryPreview(id: UUID(), title: "Trip", memberCount: 2, joined: false, redeemed: false,
+                                   expiresAt: 2_100_000_000)
+        let reply = String(decoding: try JSONEncoder().encode(preview), as: UTF8.self)
+        let http = ScriptedDiaryHTTP([signup, (200, reply)])
+        let credentials = TestCredentials()
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(store.requiresConsent)
+        XCTAssertNil(store.service)
+        XCTAssertEqual(store.visibleArchive.current?.id, personal.id)
+        let token = String(repeating: "a", count: 43)
+        let operations: [@MainActor () async throws -> Void] = [
+            { _ = try await store.previewShared(token: token) },
+            { _ = try await store.joinShared(token: token, name: "Alex") },
+            { _ = try await store.createShared(title: "Trip", date: .now, name: "Alex") },
+            { try await store.enableSharing(personal, name: "Alex") }
+        ]
+        for operation in operations {
+            do {
+                try await operation()
+                XCTFail("Sharing must wait for consent")
+            } catch DiaryServiceError.notConfigured {}
+        }
+        let before = await http.requests
+        XCTAssertTrue(before.isEmpty)
+        let tokenBefore = try await credentials.load()
+        XCTAssertNil(tokenBefore)
+        XCTAssertNil(store.consentReceipt)
+
+        store.acceptConsent()
+        let receipt = try XCTUnwrap(store.consentReceipt)
+        XCTAssertNil(receipt.appleUID)
+        XCTAssertEqual(receipt.termsVersion, DiaryConsentReceipt.terms)
+        XCTAssertEqual(receipt.collectionVersion, DiaryConsentReceipt.collection)
+        let restored = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertFalse(restored.requiresConsent)
+        XCTAssertEqual(restored.consentReceipt, receipt)
+        let result = try await restored.previewShared(token: token)
+        XCTAssertEqual(result, preview)
+        let requests = await http.requests
+        XCTAssertEqual(requests.map { $0.url?.lastPathComponent }, ["accounts:signUp", "sharedDiary"])
+        XCTAssertEqual(restored.archive.books.map(\.id), [personal.id])
+    }
+
+    @MainActor
+    func testConsentFollowsAppleSignInButDoesNotAuthorizeAnotherAccountOrSurviveSignOut() async throws {
+        let (disk, defaults) = try consentFixture()
+        let http = ScriptedDiaryHTTP([appleReply()])
+        let credentials = TestCredentials()
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        do {
+            try await store.connectApple(proof, mode: .signIn)
+            XCTFail("Apple sign-in must wait for consent")
+        } catch AppleLoginError.busy {}
+        XCTAssertNil(store.appleAccount)
+        XCTAssertFalse(store.accountBusy)
+        let before = await http.requests
+        XCTAssertTrue(before.isEmpty)
+        store.acceptConsent()
+        let original = try XCTUnwrap(store.consentReceipt)
+        try await store.connectApple(proof, mode: .signIn)
+        XCTAssertFalse(store.requiresConsent)
+        XCTAssertEqual(store.consentReceipt?.appleUID, "u1")
+        XCTAssertEqual(store.consentReceipt?.acceptedAt, original.acceptedAt)
+
+        let restored = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(restored.requiresConsent, "An Apple receipt cannot authorize a guest")
+        restored.appleAccount = AppleAccount(uid: "other", user: "other-apple", needsLogin: false)
+        XCTAssertTrue(restored.requiresConsent)
+        XCTAssertNil(restored.service)
+        restored.appleAccount = try await service.appleAccount()
+        XCTAssertFalse(restored.requiresConsent)
+        try await restored.disconnectApple()
+        XCTAssertNil(restored.consentReceipt)
+        let next = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(next.requiresConsent)
+        XCTAssertNil(next.consentReceipt)
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 1)
+        try verifyAppleRequest(XCTUnwrap(requests.first))
+    }
+
+    @MainActor
+    func testDecliningRenewalDoesNotUploadDiaryIDsOnSignOut() async throws {
+        let (disk, defaults) = try consentFixture()
+        let book = try cached(snapshot())
+        try disk.save(DiaryArchive(books: [book]))
+        let account = AppleSession(uid: "u1", user: proof.user, refresh: "saved")
+        let http = ScriptedDiaryHTTP([])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(try account.encoded()), http: http)
+        DiaryConsentReceipt(collectionVersion: "old", appleUID: account.uid).save(in: defaults)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        store.appleAccount = account.account
+        XCTAssertTrue(store.requiresConsent)
+        try await store.disconnectApple()
+        let requests = await http.requests
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertNil(store.consentReceipt)
+        XCTAssertNil(store.appleAccount)
+    }
+
+    @MainActor
+    func testExistingGuestCanDeleteWithoutConsentingToSync() async throws {
+        let (disk, defaults) = try consentFixture()
+        let book = try cached(snapshot())
+        try disk.save(DiaryArchive(books: [book]))
+        let credentials = TestCredentials("guest-refresh")
+        let http = ScriptedDiaryHTTP([refresh, (200, #"{"deleted":true}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(store.requiresConsent)
+        XCTAssertTrue(store.visibleArchive.books.isEmpty)
+        XCTAssertEqual(store.archive.current?.id, book.id)
+        do {
+            try await store.syncOnce(id: book.id)
+            XCTFail("Cached shared diaries must not sync before consent")
+        } catch DiaryServiceError.notConfigured {}
+        let before = await http.requests
+        XCTAssertTrue(before.isEmpty)
+        let client = try XCTUnwrap(store.accountService)
+        let account = try await client.deletionAccount(expectedUID: book.sharing?.userID)
+        try await store.deleteAccount(account, verification: nil)
+        XCTAssertTrue(store.archive.books.isEmpty)
+        XCTAssertNil(store.consentReceipt)
+        let requests = await http.requests
+        XCTAssertEqual(requests.map { $0.url?.lastPathComponent }, ["token", "deleteDiaryAccount"])
+    }
+
+    @MainActor
     func testRestoredBooksDoNotStartAnonymousSessionsBeforeAppleRecovery() async throws {
         let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: disk.url) }

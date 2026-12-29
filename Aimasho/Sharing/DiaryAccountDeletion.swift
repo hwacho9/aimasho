@@ -34,7 +34,7 @@ struct DiaryDeletionReceipt: Codable, Equatable, Sendable {
 
 extension DiaryStore {
     func deleteAccount(_ account: DiaryDeletionAccount, verification: DiaryAppleVerification?) async throws {
-        guard let client = service as? FirebaseDiaryService, !unreadable, !accountBusy, !changingBlocks else {
+        guard let client = accountService, !unreadable, !accountBusy, !changingBlocks else {
             throw AppleLoginError.busy
         }
         guard appleAccount?.user == account.appleUser,
@@ -50,7 +50,7 @@ extension DiaryStore {
     }
 
     func resumeAccountCleanup() async throws {
-        guard let client = service as? FirebaseDiaryService, !accountBusy,
+        guard let client = accountService, !accountBusy,
               let receipt = try await client.deletionReceipt() else { return }
         accountBusy = true
         defer { accountBusy = false; syncDriver.resume(self) }
@@ -91,6 +91,7 @@ extension DiaryStore {
         DiaryNotifications.shared.clearDeletedAccount()
         #endif
         try await client.forgetDeletedAccount(receipt)
+        clearConsent()
         invitationBookID = nil
         restoreCursor = nil
         indexNeedsRetry = false

@@ -69,7 +69,7 @@ struct DiaryModerationView: View {
 
     var body: some View {
         let diaries = books
-        let blocked = bookID == nil && store.appleAccount?.needsLogin != true ? store.blockedUsers : []
+        let blocked = bookID == nil && !store.requiresConsent && store.appleAccount?.needsLogin != true ? store.blockedUsers : []
         Form {
             if let failure {
                 Section {

@@ -1,4 +1,10 @@
-# DiaryRoll account deletion and moderation
+# DiaryRoll consent, account deletion and moderation
+
+## Reviewing an agreement change
+
+The app keeps the latest terms version, collection notice version and acceptance time in device preferences. It associates the record with the Firebase user ID after Apple sign-in and clears it on sign-out or account deletion. No receipt is sent to the server. Reinstalling or changing devices can require a new decision. Optional analytics has its own device preference.
+
+Update the Korean, Japanese and English copies of each affected document in [Resources](../Aimasho/Resources). When the change requires new consent, bump the corresponding `terms` or `collection` version in [DiaryConsentReceipt](../Aimasho/Diary/DiaryConsent.swift). The privacy policy remains readable separately. Check that an expired record pauses background sync and invitation previews, that declining keeps local diaries and account deletion available, and that accepting restores access. Run `DiaryConsentUITests` and the consent cases in `DiaryServiceTests`.
 
 ## Before releasing the app
 

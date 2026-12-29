@@ -25,6 +25,7 @@
 		167B671B4B19FFC3D4D39842 /* crossing.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 423F8EF7216763D70A7DC850 /* crossing.jpg */; };
 		177C058597AE2E1D2A71A10A /* terms.ja.txt in Resources */ = {isa = PBXBuildFile; fileRef = 80C5B7D547B315C9BF178915 /* terms.ja.txt */; };
 		1891FF796230433A9B18FBD3 /* DiaryModerationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6AD17DCF43C6CE471C14299 /* DiaryModerationUITests.swift */; };
+		1920358A60967022E453EB46 /* DiaryConsentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D73C865A9E0C7EE6516D263D /* DiaryConsentView.swift */; };
 		1937D6CC11D0889202048F3E /* DiaryNotificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 954588B3F67BE3D21CFBB586 /* DiaryNotificationTests.swift */; };
 		19CA9CCC2165DDA54107CFB2 /* DiaryHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 832A7468D4C576DFCFDD404A /* DiaryHome.swift */; };
 		1E278C3F29E541EAB4F623F7 /* sticker-flower.png in Resources */ = {isa = PBXBuildFile; fileRef = 70DA234351601377E58B70BB /* sticker-flower.png */; };
@@ -36,6 +37,7 @@
 		25D0528B06B5720DF338E285 /* shell.jpg in Resources */ = {isa = PBXBuildFile; fileRef = CF16EDC394290065289FBF32 /* shell.jpg */; };
 		2978B1059E894218512EA1C2 /* PrintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4275D8692ED81D8BC8480135 /* PrintTests.swift */; };
 		299ED2BD0655AE0B0C15E00F /* wave.jpg in Resources */ = {isa = PBXBuildFile; fileRef = E08500D0BCE8625DB693DC02 /* wave.jpg */; };
+		2EDF99C783C8461B5622B897 /* collection.en.txt in Resources */ = {isa = PBXBuildFile; fileRef = BD593230C65186F120C81175 /* collection.en.txt */; };
 		31D4C5F66DBE35AB8172DBEB /* terms.ko.txt in Resources */ = {isa = PBXBuildFile; fileRef = 184196771DA30DCD2939D769 /* terms.ko.txt */; };
 		349EF879EC5714C7250E0A11 /* shadows.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 620021AC265FC656C89E96B4 /* shadows.jpg */; };
 		35F57F84EF4A5006055DCB8C /* StationeryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F6DEE3EE3640884165F96EE /* StationeryView.swift */; };
@@ -43,6 +45,7 @@
 		3A01A1DFC3AE6654EA6A9B8B /* DiaryAccountDeletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1113331F208B0924C5E485A /* DiaryAccountDeletion.swift */; };
 		3FC0951939602DCB600D2704 /* DiaryDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E8327F99FA1B2BABA5660C4 /* DiaryDirectory.swift */; };
 		40251BCA89A9082963C94BFC /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B1B8873229FEC4B8F35597C0 /* InfoPlist.strings */; };
+		40D267E47F5265ACB7EEFC2A /* DiaryConsentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9836F3A8912A1201FC44258 /* DiaryConsentSettings.swift */; };
 		42AE1E3920E927552DD20C15 /* DiaryModeration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2496091F667822967DD1DC94 /* DiaryModeration.swift */; };
 		42F51F2D2F1C45EB373541CB /* DiaryModeration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2496091F667822967DD1DC94 /* DiaryModeration.swift */; };
 		44FD52987E48FC081BA66812 /* sticker-soda.png in Resources */ = {isa = PBXBuildFile; fileRef = FEAD77A340356DBE90577264 /* sticker-soda.png */; };
@@ -66,15 +69,19 @@
 		58BDC3C60BC2EE8EE812AA9A /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6536F7DFEC3DCECB903A0F /* Design.swift */; };
 		58F54B6291D2D49B74003FCB /* DiaryHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 832A7468D4C576DFCFDD404A /* DiaryHome.swift */; };
 		5939A65BEF6442520B28A4A9 /* privacy.en.txt in Resources */ = {isa = PBXBuildFile; fileRef = 571BA33B91307F455513B9F9 /* privacy.en.txt */; };
+		5948B81709AA305FCBCDE027 /* collection.ko.txt in Resources */ = {isa = PBXBuildFile; fileRef = 760F75976B130CBCDBEDA9C8 /* collection.ko.txt */; };
 		597853319789D675B791A763 /* sunset.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 6E11547C91ADE10BD60019D6 /* sunset.jpg */; };
 		5E8A5A58FD8EBF6161A5779C /* ArchivedPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B9E484FED37CDC460BC9A3 /* ArchivedPlan.swift */; };
 		63D17DEAF2439AB03B0C2E8B /* Diary.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB97091D92109D48B47C5100 /* Diary.swift */; };
+		63F4D56382E25B33D8C439F5 /* DiaryConsentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D73C865A9E0C7EE6516D263D /* DiaryConsentView.swift */; };
 		675A1150B0A44A927FFB125F /* shadows.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 620021AC265FC656C89E96B4 /* shadows.jpg */; };
 		67C61843C97FECB38DD2D4CE /* train.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 2D2B25EC2B7293FCD3E91B33 /* train.jpg */; };
+		68FAE1B2CD97EC94E8B499A1 /* collection.ja.txt in Resources */ = {isa = PBXBuildFile; fileRef = 518658E3A8F11F792ECAB6D6 /* collection.ja.txt */; };
 		6A54388038E1037AE41C11B1 /* crossing.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 423F8EF7216763D70A7DC850 /* crossing.jpg */; };
 		6A73B1980C1B06E13D9B497A /* DiaryAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85F4A0F114FF8738E350ED80 /* DiaryAuthentication.swift */; };
 		6B9615100AD85469326EC214 /* DiaryLegalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CA0B914045D88D3BABA2FAC /* DiaryLegalTests.swift */; };
 		6C3DA2AB6D79B0C6A0CCE4C1 /* terms.ja.txt in Resources */ = {isa = PBXBuildFile; fileRef = 80C5B7D547B315C9BF178915 /* terms.ja.txt */; };
+		6D494BADC241FCAE4725C00A /* DiaryConsentUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 771C0F22287E04F2B24B0DF0 /* DiaryConsentUITests.swift */; };
 		6F0790279395A431E0FC5D9B /* privacy.en.txt in Resources */ = {isa = PBXBuildFile; fileRef = 571BA33B91307F455513B9F9 /* privacy.en.txt */; };
 		6F6D3372BBBDEA61B0B95029 /* DiaryAccountDeletionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFE03CBF60D9E30B89DA904 /* DiaryAccountDeletionView.swift */; };
 		70E5C9B5C1577DFB32433FDF /* sticker-heart.png in Resources */ = {isa = PBXBuildFile; fileRef = 87B742E1AB40AA8EEEA84C71 /* sticker-heart.png */; };
@@ -112,7 +119,10 @@
 		956A02615CB3206ECD1AEFA2 /* terms.en.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3F8A6C3CDED8BB1C47D3D3AA /* terms.en.txt */; };
 		95E4E46315205DE66CB636F0 /* terms.ko.txt in Resources */ = {isa = PBXBuildFile; fileRef = 184196771DA30DCD2939D769 /* terms.ko.txt */; };
 		9649F1E0CBDCAD407AA78FEF /* LibraryEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FF723AE2B0B877DA2CC851 /* LibraryEditor.swift */; };
+		9714030D70749C9394597838 /* DiaryConsentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9836F3A8912A1201FC44258 /* DiaryConsentSettings.swift */; };
 		97F8C2A39E2E82ACA68ACA2D /* DiaryRoll.icns in Resources */ = {isa = PBXBuildFile; fileRef = 856FD2F7CD48E9045C39F694 /* DiaryRoll.icns */; };
+		9B5FAD22AA785CD5B64378E8 /* collection.ko.txt in Resources */ = {isa = PBXBuildFile; fileRef = 760F75976B130CBCDBEDA9C8 /* collection.ko.txt */; };
+		9B6C2E3F2BEB7AE8ABC342E8 /* collection.en.txt in Resources */ = {isa = PBXBuildFile; fileRef = BD593230C65186F120C81175 /* collection.en.txt */; };
 		9EB2D0457C72321B1CB5D4BD /* sticker-camera.png in Resources */ = {isa = PBXBuildFile; fileRef = 95882C1A946E6C3A23A88B19 /* sticker-camera.png */; };
 		A0144E07C0C75E5E00489237 /* DiaryModerationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A97916DDF0D6F7636F89251 /* DiaryModerationView.swift */; };
 		A02F3843715FB30C043A51B6 /* beach.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 86DAEAD2085179545F171FCA /* beach.jpg */; };
@@ -138,6 +148,7 @@
 		B969A5A6C2A1FA880009F0CB /* DiaryActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B44209ADAE3BBD1688979F7 /* DiaryActivityView.swift */; };
 		B9D97AF6142562A1C3132A72 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0E3291044E8382894F6B83 /* LibraryView.swift */; };
 		BCE274D89DBDD73E1EDDFDFF /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6536F7DFEC3DCECB903A0F /* Design.swift */; };
+		C2301313213680C95316369C /* DiaryConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F88872A84096455499312223 /* DiaryConsent.swift */; };
 		C5C91C0AF873C8E44D20C6AB /* avatar-0.png in Resources */ = {isa = PBXBuildFile; fileRef = DCC76E6A509627892697A873 /* avatar-0.png */; };
 		CE1EA1E846E97BD9CB95DE07 /* wave.jpg in Resources */ = {isa = PBXBuildFile; fileRef = E08500D0BCE8625DB693DC02 /* wave.jpg */; };
 		CF519425428C5E7FB2FCB6F4 /* CameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4368C07F84DA2388B4E213EE /* CameraController.swift */; };
@@ -164,6 +175,7 @@
 		E7C8A0164E8CFF8A41F244B0 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = F7EDE0CAEE0DE16587E3F9EB /* FirebaseCore */; };
 		E8174D0016A7BB9B833D208E /* diaryroll-mark.png in Resources */ = {isa = PBXBuildFile; fileRef = 3CCC955D2A41E9B7BCB755DB /* diaryroll-mark.png */; };
 		E91AB8CDA53D106DACA70E6B /* LibraryEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FF723AE2B0B877DA2CC851 /* LibraryEditor.swift */; };
+		EBB2AAF09468FA7D6EAAB349 /* DiaryConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F88872A84096455499312223 /* DiaryConsent.swift */; };
 		EBC666DA7CAD6FEEDC8567F4 /* AppleLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA496F0D7E69367AB01B2F21 /* AppleLogin.swift */; };
 		ED1C82A7FD196EAB82BF95BE /* LibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03226F719AED9CF8D25B2F1 /* LibraryTests.swift */; };
 		ED8E5382DAA13C09E5133E9B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E666970A3A7D447FA009C70A /* PrivacyInfo.xcprivacy */; };
@@ -175,6 +187,7 @@
 		F24313FAD8F0A43D1E7FEF16 /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D1853773984A58CDAC52D33 /* Language.swift */; };
 		F3786803C94D03A40E4E8795 /* sticker-cherry.png in Resources */ = {isa = PBXBuildFile; fileRef = D10529DEB8737587800B9C2B /* sticker-cherry.png */; };
 		F47445E243066002BEBB5CE2 /* QuickCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F469ECEE848440C2D526BA66 /* QuickCameraView.swift */; };
+		F5C21DD33E3D4833C35E8463 /* collection.ja.txt in Resources */ = {isa = PBXBuildFile; fileRef = 518658E3A8F11F792ECAB6D6 /* collection.ja.txt */; };
 		F6BF0CA4C79F26B69A33F3EE /* privacy.ko.txt in Resources */ = {isa = PBXBuildFile; fileRef = 691DDBED521F480BF30484BE /* privacy.ko.txt */; };
 		FAFC0092CC0BCE4842E89D23 /* DiaryLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF1E0238163038493A30FCA /* DiaryLink.swift */; };
 		FB65E36B3F352A7DA4E41027 /* DiaryModerationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA026CBA888307F4F71130A /* DiaryModerationTests.swift */; };
@@ -230,6 +243,7 @@
 		4368C07F84DA2388B4E213EE /* CameraController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraController.swift; sourceTree = "<group>"; };
 		4E857AE24882D42A7EAC74EE /* avatar-3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "avatar-3.png"; sourceTree = "<group>"; };
 		4F662060BB055167B99100FE /* DiaryCameraSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryCameraSession.swift; sourceTree = "<group>"; };
+		518658E3A8F11F792ECAB6D6 /* collection.ja.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = collection.ja.txt; sourceTree = "<group>"; };
 		571BA33B91307F455513B9F9 /* privacy.en.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = privacy.en.txt; sourceTree = "<group>"; };
 		58FF2669F8FA9E6FE4C06A2A /* PhotoFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoFiles.swift; sourceTree = "<group>"; };
 		5CD5F29A646B754F3B5DD84D /* avatar-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "avatar-1.png"; sourceTree = "<group>"; };
@@ -242,6 +256,8 @@
 		6E11547C91ADE10BD60019D6 /* sunset.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = sunset.jpg; sourceTree = "<group>"; };
 		70DA234351601377E58B70BB /* sticker-flower.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-flower.png"; sourceTree = "<group>"; };
 		720938695C585D15378E35FC /* SharedFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFlowTests.swift; sourceTree = "<group>"; };
+		760F75976B130CBCDBEDA9C8 /* collection.ko.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = collection.ko.txt; sourceTree = "<group>"; };
+		771C0F22287E04F2B24B0DF0 /* DiaryConsentUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryConsentUITests.swift; sourceTree = "<group>"; };
 		77555A10A2C27392A867ACE8 /* AppIcon.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = AppIcon.xcassets; sourceTree = "<group>"; };
 		7B035395E27C80ACC313C3AA /* privacy.ja.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = privacy.ja.txt; sourceTree = "<group>"; };
 		7C2ED6DA5CD15A02988A89BA /* PhotoCropEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCropEditor.swift; sourceTree = "<group>"; };
@@ -276,9 +292,11 @@
 		B1D252476CA0920560B73ABA /* SharedBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedBook.swift; sourceTree = "<group>"; };
 		B6C3F0C3D8B2CB5D008C8D87 /* sticker-train.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-train.png"; sourceTree = "<group>"; };
 		B95808B933CD0880C600AA81 /* DiaryNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryNotifications.swift; sourceTree = "<group>"; };
+		BD593230C65186F120C81175 /* collection.en.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = collection.en.txt; sourceTree = "<group>"; };
 		C3F520273A45EE64D6BFFE55 /* DiaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryTests.swift; sourceTree = "<group>"; };
 		C5863F85B4E6EEE31F316D19 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		C87237E9471B0EA875710E01 /* InviteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteTests.swift; sourceTree = "<group>"; };
+		C9836F3A8912A1201FC44258 /* DiaryConsentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryConsentSettings.swift; sourceTree = "<group>"; };
 		CA0E3291044E8382894F6B83 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		CA496F0D7E69367AB01B2F21 /* AppleLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleLogin.swift; sourceTree = "<group>"; };
 		CAE309A7D88CD6B4B84AEA0D /* DiaryAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryAnalytics.swift; sourceTree = "<group>"; };
@@ -286,6 +304,7 @@
 		D10529DEB8737587800B9C2B /* sticker-cherry.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-cherry.png"; sourceTree = "<group>"; };
 		D1113331F208B0924C5E485A /* DiaryAccountDeletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryAccountDeletion.swift; sourceTree = "<group>"; };
 		D2E73E68D8A27878BB140D8D /* PhotoImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImportTests.swift; sourceTree = "<group>"; };
+		D73C865A9E0C7EE6516D263D /* DiaryConsentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryConsentView.swift; sourceTree = "<group>"; };
 		D92688572417E484504306F4 /* PrintRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintRecipe.swift; sourceTree = "<group>"; };
 		D9786415ADDB1FF3BF319FBE /* friends.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = friends.jpg; sourceTree = "<group>"; };
 		DCC76E6A509627892697A873 /* avatar-0.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "avatar-0.png"; sourceTree = "<group>"; };
@@ -298,6 +317,7 @@
 		EB97091D92109D48B47C5100 /* Diary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diary.swift; sourceTree = "<group>"; };
 		F469ECEE848440C2D526BA66 /* QuickCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCameraView.swift; sourceTree = "<group>"; };
 		F6AD17DCF43C6CE471C14299 /* DiaryModerationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryModerationUITests.swift; sourceTree = "<group>"; };
+		F88872A84096455499312223 /* DiaryConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryConsent.swift; sourceTree = "<group>"; };
 		FA62B2DCA1549BEABB010340 /* DiaryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryService.swift; sourceTree = "<group>"; };
 		FAD3A13DC29761F43F4D9A26 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		FDD35DEEA2C336F5B0DB8167 /* SharedBookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedBookTests.swift; sourceTree = "<group>"; };
@@ -375,6 +395,9 @@
 			isa = PBXGroup;
 			children = (
 				E023456AC0193F3104C337F6 /* BookView.swift */,
+				F88872A84096455499312223 /* DiaryConsent.swift */,
+				C9836F3A8912A1201FC44258 /* DiaryConsentSettings.swift */,
+				D73C865A9E0C7EE6516D263D /* DiaryConsentView.swift */,
 				83E623D1BCE4F89A9FFCCDDD /* DiaryEditors.swift */,
 				6BFD6531DE04A39C2105369F /* DiaryLegalSettings.swift */,
 				7F8869B227208E372BDB04AE /* DiaryPage.swift */,
@@ -400,6 +423,9 @@
 				62C5465B4DA288CFCFD393B7 /* avatar-2.png */,
 				4E857AE24882D42A7EAC74EE /* avatar-3.png */,
 				86DAEAD2085179545F171FCA /* beach.jpg */,
+				BD593230C65186F120C81175 /* collection.en.txt */,
+				518658E3A8F11F792ECAB6D6 /* collection.ja.txt */,
+				760F75976B130CBCDBEDA9C8 /* collection.ko.txt */,
 				423F8EF7216763D70A7DC850 /* crossing.jpg */,
 				3CCC955D2A41E9B7BCB755DB /* diaryroll-mark.png */,
 				D9786415ADDB1FF3BF319FBE /* friends.jpg */,
@@ -444,6 +470,7 @@
 		96D27B445D92E2F418DC7168 /* AimashoUITests */ = {
 			isa = PBXGroup;
 			children = (
+				771C0F22287E04F2B24B0DF0 /* DiaryConsentUITests.swift */,
 				0C4AB8EB8405DAE100CE02AC /* DiaryFlowTests.swift */,
 				F6AD17DCF43C6CE471C14299 /* DiaryModerationUITests.swift */,
 			);
@@ -701,6 +728,9 @@
 				22FCB63E9C84375D877E73BB /* avatar-2.png in Resources */,
 				DCCC6046DC08FDA791841051 /* avatar-3.png in Resources */,
 				A02F3843715FB30C043A51B6 /* beach.jpg in Resources */,
+				9B6C2E3F2BEB7AE8ABC342E8 /* collection.en.txt in Resources */,
+				F5C21DD33E3D4833C35E8463 /* collection.ja.txt in Resources */,
+				5948B81709AA305FCBCDE027 /* collection.ko.txt in Resources */,
 				167B671B4B19FFC3D4D39842 /* crossing.jpg in Resources */,
 				B64F81F515CFB727DFD81CDC /* diaryroll-mark.png in Resources */,
 				7F4255D05A564C2AC21B9B3E /* friends.jpg in Resources */,
@@ -741,6 +771,9 @@
 				82D533FE1AB29E4586AAB144 /* avatar-2.png in Resources */,
 				8ECB1C47DDB402476BFA8F48 /* avatar-3.png in Resources */,
 				2120C0F2C20B59C4FE24CBD8 /* beach.jpg in Resources */,
+				2EDF99C783C8461B5622B897 /* collection.en.txt in Resources */,
+				68FAE1B2CD97EC94E8B499A1 /* collection.ja.txt in Resources */,
+				9B5FAD22AA785CD5B64378E8 /* collection.ko.txt in Resources */,
 				6A54388038E1037AE41C11B1 /* crossing.jpg in Resources */,
 				E8174D0016A7BB9B833D208E /* diaryroll-mark.png in Resources */,
 				DC5EE35F05D510CB0369F9CD /* friends.jpg in Resources */,
@@ -791,6 +824,9 @@
 				79C9A7B024B287DF3012CD41 /* DiaryAnalytics.swift in Sources */,
 				6A73B1980C1B06E13D9B497A /* DiaryAuthentication.swift in Sources */,
 				803ED21F527127B75341396C /* DiaryCameraSession.swift in Sources */,
+				C2301313213680C95316369C /* DiaryConsent.swift in Sources */,
+				40D267E47F5265ACB7EEFC2A /* DiaryConsentSettings.swift in Sources */,
+				63F4D56382E25B33D8C439F5 /* DiaryConsentView.swift in Sources */,
 				3FC0951939602DCB600D2704 /* DiaryDirectory.swift in Sources */,
 				040734911EAD94CD3113CBFD /* DiaryEditors.swift in Sources */,
 				19CA9CCC2165DDA54107CFB2 /* DiaryHome.swift in Sources */,
@@ -829,6 +865,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6D494BADC241FCAE4725C00A /* DiaryConsentUITests.swift in Sources */,
 				76250D838111B990BFD2E7A2 /* DiaryFlowTests.swift in Sources */,
 				1891FF796230433A9B18FBD3 /* DiaryModerationUITests.swift in Sources */,
 			);
@@ -853,6 +890,9 @@
 				76175B59CD1212F552777D69 /* DiaryAnalytics.swift in Sources */,
 				DDDEBBC81CABB1EFB169A84A /* DiaryAuthentication.swift in Sources */,
 				FD9C9BDEDA9EF18865C96FF3 /* DiaryCameraSession.swift in Sources */,
+				EBB2AAF09468FA7D6EAAB349 /* DiaryConsent.swift in Sources */,
+				9714030D70749C9394597838 /* DiaryConsentSettings.swift in Sources */,
+				1920358A60967022E453EB46 /* DiaryConsentView.swift in Sources */,
 				EE657AC417F5D73C05E09B5D /* DiaryDirectory.swift in Sources */,
 				225D06B553218A5F59DD7E39 /* DiaryEditors.swift in Sources */,
 				58F54B6291D2D49B74003FCB /* DiaryHome.swift in Sources */,

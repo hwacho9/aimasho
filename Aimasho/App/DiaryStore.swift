@@ -5,7 +5,40 @@ import SwiftUI
     @Published var savingFailed = false
     @Published private(set) var unreadable = false
     private let disk: DiaryDisk
-    let service: (any DiaryService)?
+    private let configuredService: (any DiaryService)?
+    private let consentPreferences: UserDefaults?
+    @Published private(set) var consentReceipt: DiaryConsentReceipt?
+
+    // All diary traffic, including background refresh and anonymous sign-up,
+    // goes through this accessor. Account removal and local credential checks
+    // must still work when the user declines updated terms.
+    var requiresConsent: Bool {
+        configuredService != nil && consentPreferences != nil &&
+            consentReceipt?.isCurrent(for: appleAccount?.uid) != true
+    }
+    var service: (any DiaryService)? { requiresConsent ? nil : configuredService }
+    var accountService: FirebaseDiaryService? { configuredService as? FirebaseDiaryService }
+
+    func acceptConsent() {
+        guard let consentPreferences, requiresConsent else { return }
+        let receipt = DiaryConsentReceipt(appleUID: appleAccount?.uid)
+        receipt.save(in: consentPreferences)
+        consentReceipt = receipt
+    }
+
+    func bindConsent(to uid: String) {
+        guard let consentPreferences, var receipt = consentReceipt,
+              receipt.isCurrent(for: appleAccount?.uid) else { return }
+        receipt.appleUID = uid
+        receipt.save(in: consentPreferences)
+        consentReceipt = receipt
+    }
+
+    func clearConsent() {
+        consentPreferences?.removeObject(forKey: DiaryConsentReceipt.key)
+        consentReceipt = nil
+    }
+
     let syncDriver = DiarySyncDriver()
     @Published var invitationBookID: UUID?
     private var pendingChecks: [UUID: Date] = [:]
@@ -43,8 +76,11 @@ import SwiftUI
     }()
 
     init(disk: DiaryDisk = DiaryDisk(url: URL.applicationSupportDirectory.appendingPathComponent("Aimasho/diaries.json")),
-         service: (any DiaryService)? = FirebaseDiaryService.configured()) {
-        self.service = service
+         service: (any DiaryService)? = FirebaseDiaryService.configured(),
+         consentPreferences: UserDefaults? = .diaryPreferences) {
+        self.configuredService = service
+        self.consentPreferences = consentPreferences
+        consentReceipt = consentPreferences.flatMap(DiaryConsentReceipt.load)
         self.disk = disk
         do {
             archive = try Self.read(disk) ?? DiaryArchive(books: Self.showsTestSamples ? DiaryBook.samples : [])

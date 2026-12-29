@@ -449,7 +449,7 @@ struct LibraryView: View {
     private func invite(_ group: CompanionGroup) {
         guard !creatingShared else { return }
         DiaryAnalytics.shared.action(.libraryInviteGroup)
-        guard let name = store.sharingName else {
+        guard !store.requiresConsent, let name = store.sharingName else {
             DiaryAnalytics.shared.action(.libraryInviteNeedsName)
             missingName = true
             return

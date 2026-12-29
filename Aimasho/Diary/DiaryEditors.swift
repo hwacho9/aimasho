@@ -278,6 +278,7 @@ struct DetailSheet: View {
 
 struct SettingsSheet: View {
     @State private var hasSavedAccount = false
+    @State private var reviewingAccount = false
     @ObservedObject var store: DiaryStore
     @AppStorage("diary.sharing.nickname", store: .diaryPreferences) private var myName = ""
     @State private var editingName = false
@@ -292,7 +293,7 @@ struct SettingsSheet: View {
         NavigationStack {
             Form {
                 #if os(iOS)
-                AppleAccountSection(store: store, lang: lang)
+                AppleAccountSection(store: store, lang: lang, showConsent: { reviewingAccount = true })
                 #endif
                 Section {
                     LanguagePicker(lang: lang, select: selectLanguage)
@@ -313,7 +314,7 @@ struct SettingsSheet: View {
                             }
                         }
                         .accessibilityIdentifier("settings.editName")
-                        .disabled(account.needsLogin || store.accountBusy)
+                        .disabled(store.requiresConsent || account.needsLogin || store.accountBusy)
                         .sheet(isPresented: $editingName) {
                             DiaryProfileEditor(store: store, lang: lang, uid: account.uid, editing: true,
                                                done: { editingName = false }, cancel: { editingName = false })
@@ -371,16 +372,21 @@ struct SettingsSheet: View {
                     #if os(iOS)
                     if DiaryAnalytics.shared.isAvailable { DiaryPrivacyButton(lang: lang) }
                     #endif
+                    DiaryConsentSettings(store: store, lang: lang)
                     DiaryModerationSettings(store: store, lang: lang)
+                        .disabled(store.requiresConsent && store.avatarOwnerID != nil)
                 }
                 DiaryLegalSettings(lang: lang)
                 DiaryDeletionSettings(store: store, lang: lang, saved: hasSavedAccount)
             }
             .diarySettingsForm()
             .diaryScreen(.settings)
+            #if os(iOS)
+            .appleConsentSheet($reviewingAccount, store: store, lang: lang)
+            #endif
             .task(id: store.appleAccount) {
                 // A guest who only previewed an invitation has no shared books.
-                guard let client = store.service as? FirebaseDiaryService else { return }
+                guard let client = store.accountService else { return }
                 hasSavedAccount = (try? await client.hasSavedAccount()) ?? false
             }
             .navigationTitle(lang("일기 설정", "日記の設定", "Diary settings"))

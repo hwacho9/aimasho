@@ -159,13 +159,17 @@ extension DiaryStore {
         DiaryProfile.cache(name, uid: uid)
     }
 
-    var appleClient: FirebaseDiaryService? {
-        guard let client = service as? FirebaseDiaryService, client.supportsApple else { return nil }
+    var appleAccountService: FirebaseDiaryService? {
+        guard let client = accountService, client.supportsApple else { return nil }
         return client
     }
 
+    var appleClient: FirebaseDiaryService? {
+        requiresConsent ? nil : appleAccountService
+    }
+
     var visibleArchive: DiaryArchive {
-        let signedOut = appleAccount?.needsLogin == true
+        let signedOut = requiresConsent || appleAccount?.needsLogin == true
         var visible = archive
         visible.books.removeAll {
             (!Self.showsTestSamples && $0.isSample) || (signedOut && $0.sharing != nil) || isHiddenByBlock($0)
@@ -236,7 +240,8 @@ extension DiaryStore {
             // An already-linked owner can recover, but cannot swap in another UID.
             guard case .link(let uid) = current, mode == .recover(uid: uid) else { throw AppleLoginError.conflict }
         }
-        _ = try await client.authenticateApple(proof, mode: mode)
+        let uid = try await client.authenticateApple(proof, mode: mode)
+        bindConsent(to: uid)
         appleAccount = try await client.appleAccount()
     }
 
@@ -282,7 +287,7 @@ extension DiaryStore {
     }
 
     func disconnectApple() async throws {
-        guard let client = appleClient, !accountBusy, !unreadable else { throw AppleLoginError.busy }
+        guard let client = appleAccountService, !accountBusy, !unreadable else { throw AppleLoginError.busy }
         accountBusy = true
         defer { accountBusy = false; syncDriver.resume(self) }
         await syncDriver.suspend()
@@ -291,7 +296,8 @@ extension DiaryStore {
         var awaitingSync: Bool { archive.books.contains { !isHiddenByBlock($0) && $0.hasPendingEdits } }
         guard !awaitingSync else { throw AppleLoginError.pendingEdits }
         if !ids.isEmpty {
-            _ = try await client.directory(ids: ids, uid: account.uid)
+            // Declining new terms must not upload a list of cached books on logout.
+            if !requiresConsent { _ = try await client.directory(ids: ids, uid: account.uid) }
             guard try sharedIDs(for: account.uid) == ids, !awaitingSync else {
                 throw AppleLoginError.pendingEdits
             }
@@ -316,6 +322,7 @@ extension DiaryStore {
         await DiaryNotifications.shared.disconnect()
         #endif
         try await client.signOutApple(uid: account.uid)
+        clearConsent()
         DiaryProfile.cache(nil, uid: account.uid)
         DiaryProfile.clearAvatar(uid: account.uid)
         clearBlockCache(uid: account.uid)
