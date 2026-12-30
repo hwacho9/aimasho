@@ -5,6 +5,8 @@ import { FieldValue, getFirestore, Timestamp, type DocumentReference, type Query
 import { onRequest } from "firebase-functions/v2/https";
 import { activeInvitations, invitationRecord, type InvitationRecord } from "./invitations.js";
 import { activityHistory, recordEdit, recordInvitations, recordPhoto, recordResponse } from "./history.js";
+import { assertActive } from "./accountGuard.js";
+import { blockSets, hidden, incompatible, moderate, moderationCommand, requireVisible, visibleRecipients } from "./moderation.js";
 import {
   albumDeletion, chronologicalPhotos, command, dayField, DiaryError, editScene, hash, legacySnapshot,
   prunePhotoOrder, requireMember, retimePhoto, updateAlbum,
@@ -33,16 +35,19 @@ async function authenticate(header?: string) {
 }
 
 // One rolling record per authenticated user limits writes even across Function instances.
-async function checkQuota(uid: string, action: Command["action"] | "notifications") {
+type Moderation = NonNullable<ReturnType<typeof moderationCommand>>;
+async function checkQuota(uid: string, action: Command["action"] | Moderation["action"] | "notifications") {
   const ref = getFirestore().collection("sharedDiaryQuotas").doc(hash(uid));
   await getFirestore().runTransaction(async tx => {
+    await assertActive(tx, uid);
     const minute = Math.floor(now() / 60);
     const data = (await tx.get(ref)).data();
     const counters = data?.minute === minute ? data : { minute };
     const count = (counters[action] ?? 0) + 1;
     const max = { notifications: 30, invite: 20, create: 12, preview: 60, join: 30, add: 60, image: 240, remove: 240,
       inbox: 30, activity: 30, pending: 60, inviteFriends: 20, accept: 30, decline: 30,
-      edit: 120, retime: 120, read: 120, avatar: 60, setAvatar: 20, avatars: 120, updateAlbum: 30, deleteAlbum: 12 };
+      edit: 120, retime: 120, read: 120, avatar: 60, setAvatar: 20, avatars: 120, updateAlbum: 30, deleteAlbum: 12,
+      reportUser: 5, blockUser: 20, unblockUser: 20, blockedUsers: 60 };
     if (count > max[action]) throw limit();
     tx.set(ref, { ...counters, [action]: count });
   });
@@ -56,24 +61,33 @@ async function profileIcons(uid: string, request: AvatarCommand) {
     return getFirestore().runTransaction(async tx => {
       const book = (await tx.get(books().doc(request.id))).data() as StoredAlbum | undefined;
       requireMember(book, uid);
+      const { outgoing, either } = await blockSets(tx, uid);
+      if (hidden(book, outgoing)) throw new DiaryError(410, "blocked");
       const refs = book.members.map(member => avatarRef(member.uid));
       const docs = await tx.getAll(...refs);
       const icons = new Map(docs.map(doc => [doc.id, doc.get("avatar")]));
-      return { avatars: book.members.map((member, i) => ({ uid: member.uid, avatar: icons.get(refs[i].id) ?? null })) };
+      // Existing diary material remains available, but a blocked person should
+      // not receive future account-wide profile photos from the blocker.
+      return { avatars: book.members.map((member, i) => ({
+        uid: member.uid, avatar: either.has(refs[i].id) ? null : icons.get(refs[i].id) ?? null,
+      })) };
     }, { readOnly: true });
   }
   const ref = avatarRef(uid);
   if (request.action === "avatar") return { avatar: (await ref.get()).get("avatar") ?? null };
   const { avatar } = request;
-  if (avatar === null) await ref.delete();
-  else await ref.set({ avatar });
+  await getFirestore().runTransaction(async tx => {
+    await assertActive(tx, uid);
+    if (avatar === null) tx.delete(ref);
+    else tx.set(ref, { avatar });
+  });
   return { avatar };
 }
 
 function save(tx: Transaction, ref: DocumentReference, book: Snapshot) {
   if (Buffer.byteLength(JSON.stringify(book)) > 800_000) throw new DiaryError(413, "too-large");
   book.revision++;
-  tx.set(ref, book);
+  tx.set(ref, { ...book, memberHashes: book.members.map(member => hash(member.uid)) });
   return book;
 }
 
@@ -82,7 +96,7 @@ function save(tx: Transaction, ref: DocumentReference, book: Snapshot) {
 async function inviteFriends(tx: Transaction, uid: string, id: string,
   friends: Extract<Command, { action: "inviteFriends" }>["friends"], book?: Snapshot) {
   if (book && book.owner !== uid || friends.some(friend => friend.uid === uid)) throw forbidden();
-  const waiting = book ? await pending(tx, id) : new Map<string, Timestamp>();
+  const waiting = book ? await pending(tx, book) : new Map<string, Timestamp>();
   const members = new Set(book ? book.members.map(member => member.uid) : [uid]);
   const fresh = friends.filter(friend => !members.has(friend.uid) && !waiting.has(friend.uid));
   // A retry after a lost response must not send a second request or renew a seat.
@@ -94,8 +108,10 @@ async function inviteFriends(tx: Transaction, uid: string, id: string,
   for (const friend of fresh) {
     const source = sources.find(doc => doc.id === friend.sourceID)?.get("members") as Snapshot["members"] | undefined;
     if (!source?.some(member => member.uid === uid) || !source.some(member => member.uid === friend.uid)) throw forbidden();
+    await assertActive(tx, friend.uid);
     waiting.set(friend.uid, expiry);
   }
+  if ((await incompatible(tx, [...members, ...waiting.keys()], fresh.map(friend => friend.uid))).size) throw forbidden();
   const record = invitationRecord(waiting);
   await recordInvitations(tx, id, uid, fresh, expiry.seconds);
   if (book) tx.set(requests().doc(id), record);
@@ -105,11 +121,13 @@ async function inviteFriends(tx: Transaction, uid: string, id: string,
 
 async function inbox(uid: string) {
   return getFirestore().runTransaction(async tx => {
+    await assertActive(tx, uid);
     const results = await tx.get(requests().where("recipients", "array-contains", uid).limit(30));
     const matches = results.docs.map(doc => ({ doc, waiting: activeInvitations(doc.data() as InvitationRecord) }));
     const current = matches.filter(({ waiting }) => waiting.has(uid));
     const albums = current.length ? await tx.getAll(...current.map(({ doc }) => books().doc(doc.id)),
       { fieldMask: ["title", "owner", "members"] }) : [];
+    const barriers = current.length ? (await blockSets(tx, uid)).either : new Set<string>();
     for (const { doc, waiting } of matches) {
       if (!waiting.size) tx.delete(doc.ref);
       else if (waiting.size < doc.get("recipients").length) tx.set(doc.ref, invitationRecord(waiting));
@@ -118,15 +136,21 @@ async function inbox(uid: string) {
       const album = albums.find(album => album.id === doc.id)?.data() as Snapshot | undefined;
       const sender = album?.members?.find(member => member.uid === album.owner);
       const expiry = waiting.get(uid);
-      if (!sender || !album || !expiry) return [];
+      if (!sender || !album || !expiry || hidden(album, barriers)) return [];
       return [{ id: doc.id, title: album.title, sender: sender.name, expiresAt: expiry.seconds }];
     }) };
   });
 }
 
-async function pending(tx: Transaction, id: string) {
-  const doc = await tx.get(requests().doc(id));
-  return activeInvitations(doc.data() as InvitationRecord | undefined);
+async function pending(tx: Transaction, book: Snapshot) {
+  const doc = await tx.get(requests().doc(book.id));
+  const waiting = activeInvitations(doc.data() as InvitationRecord | undefined);
+  // Two guests may have blocked each other since they were invited. Both
+  // invitations stay actionable until one actually joins the diary.
+  const members = book.members.map(member => member.uid);
+  const denied = await incompatible(tx, members, [...waiting.keys()]);
+  for (const uid of denied) waiting.delete(uid);
+  return waiting;
 }
 
 // Accepting a direct invitation and joining by link use the same capacity
@@ -135,14 +159,19 @@ async function joinBook(tx: Transaction, uid: string, book: Snapshot, request: E
   { action: "accept" | "decline" | "join" }>) {
   if (book.members.some(member => member.uid === uid)) {
     if (request.action === "decline") throw invalidInvite();
+    await requireVisible(uid, book, tx);
     return book;
   }
-  const waiting = await pending(tx, book.id);
+  const waiting = await pending(tx, book);
   const direct = waiting.delete(uid);
   if (!direct && request.action !== "join") throw invalidInvite();
   if (request.action !== "decline" && book.members.length + waiting.size >= 8) throw limit();
+  // Revoke conflicting invitations atomically with the new membership. This
+  // also removes stale outgoing invitations from the owner's activity feed.
+  const cancelled = request.action === "decline" ? new Set<string>() : await incompatible(tx, [uid], [...waiting.keys()]);
+  for (const guest of cancelled) waiting.delete(guest);
   await recordResponse(tx, book, uid, request.action === "decline" ? "declined" : direct ? "accepted" : "joined");
-  if (direct) {
+  if (direct || cancelled.size) {
     const ref = requests().doc(book.id);
     if (!waiting.size) tx.delete(ref);
     else tx.set(ref, invitationRecord(waiting));
@@ -155,6 +184,7 @@ async function joinBook(tx: Transaction, uid: string, book: Snapshot, request: E
 async function useInvite(uid: string, request: Extract<Command, { action: "join" | "preview" }>) {
   const invitation = invites().doc(hash(request.token));
   return getFirestore().runTransaction(async tx => {
+    await assertActive(tx, uid);
     const data = (await tx.get(invitation)).data();
     if (!data || data.expiresAt.toMillis() <= Date.now()) throw invalidInvite();
     if (data.acceptedBy && data.acceptedBy !== uid &&
@@ -163,6 +193,7 @@ async function useInvite(uid: string, request: Extract<Command, { action: "join"
     const book = (await tx.get(ref)).data() as StoredAlbum | undefined;
     if (!book || "deleted" in book || book.owner !== data.issuer) throw invalidInvite();
     const joined = book.members.some(member => member.uid === uid);
+    if ((await incompatible(tx, book.members.map(member => member.uid), [uid])).size) throw invalidInvite();
     if (request.action === "preview") {
       // A link can be opened before consent. Never return member identities or diary contents here.
       return {
@@ -206,6 +237,7 @@ async function deleteAlbum(uid: string, request: Extract<Command, { action: "del
   const db = getFirestore();
   const ref = books().doc(request.id);
   await db.runTransaction(async tx => {
+    await assertActive(tx, uid);
     const book = (await tx.get(ref)).data() as StoredAlbum | undefined;
     const deletion = albumDeletion(book, uid, request.revision);
     if (!deletion) return;
@@ -238,6 +270,7 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
       (("dayOffset" in request) && request.dayOffset))) throw new DiaryError(400, "invalid");
   const ref = books().doc(request.id);
   return getFirestore().runTransaction(async tx => {
+    await assertActive(tx, uid);
     const book = (await tx.get(ref)).data() as StoredAlbum | undefined;
     if (request.action === "create" && !book) {
       if (request.friends) await inviteFriends(tx, uid, request.id, request.friends);
@@ -252,6 +285,7 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
       return joinBook(tx, uid, book, request);
     }
     requireMember(book, uid);
+    await requireVisible(uid, book, tx);
     if (!multiDay) {
       if ("photoID" in request && book.photos.some(photo => photo.id === request.photoID && photo.dayOffset)) {
         throw missing();
@@ -276,11 +310,11 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
     }
     if (request.action === "pending") {
       if (book.owner !== uid) throw forbidden();
-      return { recipients: [...(await pending(tx, book.id)).keys()] };
+      return { recipients: [...(await pending(tx, book)).keys()] };
     }
     if (request.action === "invite") {
       if (book.owner !== uid) throw forbidden();
-      if (book.members.length + (await pending(tx, book.id)).size >= 8) throw limit();
+      if (book.members.length + (await pending(tx, book)).size >= 8) throw limit();
       const token = randomBytes(32).toString("base64url");
       const expiresAt = now() + 86400;
       tx.create(invites().doc(hash(token)), {
@@ -293,8 +327,12 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
       const event = activityForEdit(book, uid, request.scene);
       editScene(book, uid, request);
       if (event) {
-        await recordEdit(tx, event, uid);
-        queueDiaryActivity(tx, event, book.revision + 1);
+        const recipients = await visibleRecipients(tx, book, event.recipients);
+        if (recipients.length) {
+          const filtered = { ...event, recipients };
+          await recordEdit(tx, filtered, uid);
+          queueDiaryActivity(tx, filtered, book.revision + 1, uid);
+        }
       }
       return save(tx, ref, book);
     }
@@ -326,7 +364,7 @@ async function change(uid: string, request: Exclude<Command, AvatarCommand | { a
           ...(request.place ? { place: request.place } : {}) });
         book.photos.sort(chronologicalPhotos);
         const event = activityForPhoto(book, request.photoID, recipients);
-        if (event) queueDiaryActivity(tx, event, book.revision + 1);
+        if (event) queueDiaryActivity(tx, event, book.revision + 1, uid);
         return save(tx, ref, book);
       }
       case "retime":
@@ -389,9 +427,12 @@ export const sharedDiary = onRequest(
       if (request.rawBody.length > 2_000_000) throw new DiaryError(413, "too-large");
       const uid = await authenticate(request.get("authorization"));
       const multiDay = request.get("X-Diary-Multi-Day") === "1";
-      const input = request.body?.action === "notifications" ? deviceCommand(request.body) : command(request.body);
+      const input = request.body?.action === "notifications" ? deviceCommand(request.body)
+        : moderationCommand(request.body) ?? command(request.body);
       await checkQuota(uid, input.action);
       const result = input.action === "notifications" ? await registerDevice(uid, input, multiDay)
+        : input.action === "blockUser" || input.action === "unblockUser" ||
+          input.action === "blockedUsers" || input.action === "reportUser" ? await moderate(uid, input)
         : input.action === "read" ? await read(uid, input, abort.signal)
         : input.action === "inbox" ? await inbox(uid)
         : input.action === "activity" ? await activityHistory(uid, multiDay)
@@ -400,9 +441,13 @@ export const sharedDiary = onRequest(
         : input.action === "avatar" || input.action === "setAvatar" || input.action === "avatars" ? await profileIcons(uid, input)
         : await change(uid, input, multiDay);
       if (abort.signal.aborted) return;
-      if (!multiDay && "scenes" in result) {
-        requireSafeLegacyView(result, uid);
-        response.json(legacySnapshot(result));
+      if ("scenes" in result) {
+        // Long polls may already be waiting on the book when another device blocks a member.
+        if (input.action === "read") await requireVisible(uid, result);
+        const book = { ...result } as Snapshot & { memberHashes?: string[] };
+        delete book.memberHashes;
+        if (!multiDay) requireSafeLegacyView(book, uid);
+        response.json(multiDay ? book : legacySnapshot(book));
       } else response.json(result);
     } catch (err) {
       if (abort.signal.aborted) return;

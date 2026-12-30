@@ -58,6 +58,7 @@ private struct SaveWarning: ViewModifier {
 
 struct DiaryRoot: View {
     private enum Entry { case checking, welcome, profile, home }
+    @State private var reviewingOnLaunch = false
     #if os(iOS)
     @State private var entry: Entry = .checking
     @ObservedObject private var alerts = DiaryNotifications.shared
@@ -98,6 +99,7 @@ struct DiaryRoot: View {
     @State private var changingTitle = false
     @State private var titleDraft = ""
     @State private var feedback: String?
+    @State private var deletionComplete = false
 
     init() {
         #if DEBUG
@@ -129,7 +131,15 @@ struct DiaryRoot: View {
             let profile = ProcessInfo.processInfo.arguments.contains("-uiTestProfile")
             let service = profile ? FirebaseDiaryService.forTestingProfile() :
                 (welcome || emulator ? FirebaseDiaryService.forTestingEmulator(offlineWelcome: welcome) : nil)
-            _store = StateObject(wrappedValue: DiaryStore(disk: disk, service: service))
+            let preferences = UserDefaults.diaryPreferences
+            if profile || ProcessInfo.processInfo.arguments.contains("-uiTestParticipants") {
+                let expired = ProcessInfo.processInfo.arguments.contains("-uiTestExpiredConsent")
+                if DiaryConsentReceipt.load(from: preferences) == nil {
+                    DiaryConsentReceipt(termsVersion: expired ? "0.9" : DiaryConsentReceipt.terms,
+                                        appleUID: profile ? "profile-test" : nil).save(in: preferences)
+                }
+            }
+            _store = StateObject(wrappedValue: DiaryStore(disk: disk, service: service, consentPreferences: preferences))
             return
         }
         #endif
@@ -137,7 +147,7 @@ struct DiaryRoot: View {
     }
 
     private var lang: Language { Language(rawValue: language) ?? .system }
-    private var current: DiaryBook? { store.archive.current?.localized(lang) }
+    private var current: DiaryBook? { store.archive.current.flatMap { store.book($0.id) }?.localized(lang) }
     private var hour: Int {
         guard let hours = current?.hours else { return 0 }
         if let selectedHour, hours.contains(selectedHour) { return selectedHour }
@@ -198,6 +208,23 @@ struct DiaryRoot: View {
     }
 
     @ViewBuilder private var content: some View {
+        if reviewingOnLaunch {
+            DiaryConsentView(lang: lang, purpose: .renewal, onAccept: {
+                store.acceptConsent()
+                #if os(iOS)
+                if store.appleAccount?.needsLogin == true && !enteredAsGuest { entry = .welcome }
+                #endif
+                reviewingOnLaunch = false
+            }, onCancel: {
+                queuedInvite = nil
+                reviewingOnLaunch = false
+            })
+        } else {
+            entryContent
+        }
+    }
+
+    @ViewBuilder private var entryContent: some View {
         #if os(iOS)
         switch entry {
         case .checking:
@@ -252,10 +279,9 @@ struct DiaryRoot: View {
     private var observedContent: some View {
         content.frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
-        .modifier(DiaryAnalyticsPrompt(lang: lang, ready: entry != .checking && scenePhase == .active && !store.unreadable))
         .task(id: canPrepareNotifications) {
             guard canPrepareNotifications else { return }
-            await alerts.prepare(uid: store.avatarOwnerID)
+            await alerts.prepare()
         }
         .onChange(of: alerts.ready && scenePhase == .active) { _, ready in
             if ready { presentQueuedInvite() }
@@ -301,6 +327,14 @@ struct DiaryRoot: View {
             openActivity(target.id, hour: position.hour, page: position.pair)
         }
         #endif
+        .task(id: scenePhase == .active && entry == .home && !store.requiresConsent ? store.avatarOwnerID : nil) {
+            guard scenePhase == .active, entry == .home, !store.requiresConsent, store.avatarOwnerID != nil else { return }
+            try? await store.refreshBlockedUsers()
+        }
+        .onChange(of: store.blockedUsers) { _, _ in
+            activityFeed.update(uid: nil, items: [], invitations: [])
+            Task { await activityFeed.refresh(store: store) }
+        }
         .task(id: avatarRequest) {
             guard let request = avatarRequest else { return }
             await store.refreshAvatars(focus: request.focus)
@@ -325,12 +359,30 @@ struct DiaryRoot: View {
         .onChange(of: store.unreadable) { _, unreadable in
             if !unreadable { presentQueuedInvite() }
         }
+        .onChange(of: store.requiresConsent) { _, required in
+            observeSharing()
+            #if os(iOS)
+            if !required {
+                if store.appleAccount?.needsLogin == false && store.profileName == nil && entry == .home {
+                    if panel == .sharing { queuedInvite = incomingInvite }
+                    panel = nil
+                    entry = .profile
+                }
+                if !store.accountBusy && entry != .checking {
+                    Task { await store.checkAppleCredential() }
+                }
+            }
+            #endif
+        }
+        .onChange(of: reviewingOnLaunch) { _, showing in
+            if !showing { presentQueuedInvite() }
+        }
         .onChange(of: store.appleAccount) { old, new in
             #if os(iOS)
             if new?.needsLogin == false {
                 enteredAsGuest = false
                 // Linking an existing guest from Settings follows the same setup as first sign-in.
-                if entry == .home && store.profileName == nil {
+                if entry == .home && !store.requiresConsent && store.profileName == nil {
                     panel = nil
                     showingDiary = false
                     entry = .profile
@@ -338,7 +390,7 @@ struct DiaryRoot: View {
             } else if entry == .profile {
                 entry = .welcome
             }
-            if old != nil && new == nil {
+            if old != nil && new == nil && store.deletionNotice == nil {
                 showingDiary = false
                 panel = nil
                 enteredAsGuest = false
@@ -351,11 +403,24 @@ struct DiaryRoot: View {
             }
             observeSharing()
         }
+        .onChange(of: store.deletionNotice) { _, receipt in
+            guard receipt != nil else { return }
+            nextPanel = nil
+            queuedInvite = nil
+            incomingInvite = nil
+            group = nil
+            if panel == nil { deletionComplete = true }
+            panel = nil
+            showingDiary = false
+            #if os(iOS)
+            if store.appleAccountService != nil { entry = .welcome }
+            #endif
+        }
         .onChange(of: sharedFocus) { _, _ in observeSharing() }
         .onChange(of: store.activityUID) { _, uid in
             if activityFeed.uid != uid { activityFeed.update(uid: uid, items: [], invitations: []) }
         }
-        .onChange(of: store.archive.current?.id) { previous, _ in
+        .onChange(of: current?.id) { previous, _ in
             // A remote deletion must not redirect an open editor to the next book.
             guard showingDiary, let previous, store.book(previous) == nil else { return }
             showingDiary = false
@@ -390,6 +455,12 @@ struct DiaryRoot: View {
         }
         .sheet(item: $panel, onDismiss: {
             albumTarget = nil
+            if store.deletionNotice != nil {
+                // Present the confirmation after the settings sheet is offscreen.
+                activityDestination = nil
+                deletionComplete = true
+                return
+            }
             if let target = activityDestination {
                 activityDestination = nil
                 if panel == nil && entry == .home && store.activityUID == target.uid {
@@ -414,13 +485,22 @@ struct DiaryRoot: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             if entry == .checking {
-                guard let client = store.appleClient, !store.unreadable else { entry = .home; return }
+                try? await store.resumeAccountCleanup()
+                guard !store.unreadable else { entry = .home; return }
+                guard let client = store.appleAccountService else {
+                    reviewingOnLaunch = store.requiresConsent && store.avatarOwnerID != nil
+                    entry = .home
+                    return
+                }
                 // Decide locally, without signing in anonymously or waiting on the network.
                 do {
                     let account = try await client.appleAccount()
                     guard !Task.isCancelled else { return }
                     store.appleAccount = account
-                    if account?.needsLogin == false {
+                    if store.requiresConsent && (account != nil || store.avatarOwnerID != nil || store.consentReceipt != nil) {
+                        reviewingOnLaunch = true
+                        entry = .home
+                    } else if account?.needsLogin == false {
                         entry = store.profileName == nil ? .profile : .home
                     } else {
                         entry = enteredAsGuest ? .home : .welcome
@@ -457,6 +537,23 @@ struct DiaryRoot: View {
             .environment(\.locale, lang.locale)
         }
         #endif
+        #if os(macOS)
+        .task {
+            try? await store.resumeAccountCleanup()
+            reviewingOnLaunch = store.requiresConsent && !store.unreadable && store.avatarOwnerID != nil
+        }
+        #endif
+        .alert(lang("탈퇴가 완료됐어요", "アカウントを削除しました", "Account deleted"), isPresented: $deletionComplete) {
+            Button(lang("확인", "閉じる", "OK")) { store.deletionNotice = nil }
+        } message: {
+            if store.deletionNotice?.manualRevocation == true {
+                Text(lang("Apple 연결 해제를 확인하지 못했어요. 기기 설정 → Apple 계정 → Apple로 로그인에서 DiaryRoll 연결을 해제해 주세요.",
+                          "Appleとの連携解除を確認できませんでした。端末の設定 → Apple Account → AppleでサインインからDiaryRollの連携を解除してください。",
+                          "Apple revocation could not be confirmed. In Settings → Apple Account → Sign in with Apple, remove DiaryRoll."))
+            } else {
+                Text(lang("이 기기에 저장한 개인 일기는 그대로 남아 있어요.", "端末の個人の日記はそのまま残っています。", "Your private diaries are still on this device."))
+            }
+        }
         .alert(lang("장면 제목", "シーンのタイトル", "Scene title"), isPresented: $changingTitle) {
             TextField(lang("제목", "タイトル", "Title"), text: $titleDraft)
             Button(lang("취소", "キャンセル", "Cancel"), role: .cancel) { DiaryAnalytics.shared.action(.sceneTitleCancel) }
@@ -477,7 +574,7 @@ struct DiaryRoot: View {
     #if os(iOS)
     private var canPrepareNotifications: Bool {
         entry != .checking && scenePhase == .active && !store.unreadable &&
-            !analytics.needsDecision && !store.accountBusy && !alerts.ready
+            !store.accountBusy && !alerts.ready
     }
 
     private var readyAlert: DiaryAlertRoute? {
@@ -496,7 +593,7 @@ struct DiaryRoot: View {
 
     private var notificationContext: NotificationContext? {
         guard entry == .home, scenePhase == .active, alerts.ready, !store.unreadable, !store.accountBusy else { return nil }
-        return NotificationContext(uid: store.appleAccount?.needsLogin == true ? nil : store.avatarOwnerID,
+        return NotificationContext(uid: !store.sharingAvailable ? nil : store.avatarOwnerID,
                                    shared: store.archive.books.contains { $0.sharing != nil }, lang: lang)
     }
     #endif
@@ -508,11 +605,11 @@ struct DiaryRoot: View {
     }
 
     private var avatarRequest: AvatarRequest? {
-        guard entry == .home, scenePhase == .active, store.appleAccount?.needsLogin != true,
+        guard entry == .home, scenePhase == .active, store.sharingAvailable,
               let uid = store.avatarOwnerID else { return nil }
         var members: [UUID: [String: Int]] = [:]
         let focus = sharedFocus
-        for book in store.archive.books where book.sharing?.userID == uid && (focus == nil || book.id == focus) {
+        for book in store.visibleArchive.books where book.sharing?.userID == uid && (focus == nil || book.id == focus) {
             members[book.id] = book.sharing?.people
         }
         return AvatarRequest(generation: store.avatarGeneration, focus: focus, members: members)
@@ -525,7 +622,7 @@ struct DiaryRoot: View {
     }
 
     private func observeSharing() {
-        store.syncDriver.observe(store, foreground: entry == .home && scenePhase == .active, focus: sharedFocus)
+        store.syncDriver.observe(store, foreground: !store.requiresConsent && entry == .home && scenePhase == .active, focus: sharedFocus)
     }
 
     // Keep a pending link until an active editor or camera finishes, without losing its draft.
@@ -533,7 +630,7 @@ struct DiaryRoot: View {
         #if os(iOS)
         guard alerts.ready, scenePhase == .active else { return }
         #endif
-        guard entry == .home, !store.unreadable, let queuedInvite, panel == nil,
+        guard entry == .home, !reviewingOnLaunch, !store.unreadable, let queuedInvite, panel == nil,
               !camera, pendingShot == nil, !writingShot else { return }
         incomingInvite = queuedInvite
         self.queuedInvite = nil

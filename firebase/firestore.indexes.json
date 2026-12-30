@@ -19,6 +19,12 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "sharedDiaryDeletions",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "participants",
       "fieldPath": "uid",
       "indexes": [

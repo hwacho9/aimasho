@@ -302,11 +302,13 @@ final class DiaryNotifications: ObservableObject {
         return id
     }
 
-    // The system alert can make the scene inactive. Keep a single in-flight
-    // request across that transition, even if SwiftUI restarts its scene task.
-    func prepare(uid: String?) async {
-        guard !ready, !authorizing else { return }
-        if choices.wantsAlerts(for: uid) { await requestIfNeeded() }
+    // Startup can restore a previous decision but must never open the permission
+    // dialog above the welcome screen, a consent sheet or an incoming invitation.
+    func prepare() async {
+        guard !ready else { return }
+        let status = await permission.status()
+        guard !ready else { return }
+        denied = status == .denied
         ready = true
     }
 
@@ -350,6 +352,11 @@ final class DiaryNotifications: ObservableObject {
         guard refreshID == revision, owner == store.avatarOwnerID else { return }
         enabled = shouldEnable
         if status != .notDetermined { failed = false }
+        // Stop delivery immediately even when renewal is deferred. Keep the saved
+        // registration flag until the server can process a removal after consent.
+        if requested == false && target == nil && preferences.bool(forKey: "diary.pushRegistered") {
+            UIApplication.shared.unregisterForRemoteNotifications()
+        }
         // Permission alone must not create a Firebase session or upload a token.
         guard let target, let service else { return }
         #if DEBUG
@@ -396,6 +403,21 @@ final class DiaryNotifications: ObservableObject {
         }
         writes = task
         await task.value
+    }
+
+    // The deletion endpoint has already removed every registration. Sending an
+    // opt-out now could try to authenticate as a new anonymous user.
+    func clearDeletedAccount() {
+        generation += 1
+        refreshID += 1
+        enabled = false
+        route = nil
+        uid = nil
+        client = nil
+        preferences.removeObject(forKey: "diary.notificationInstallation")
+        preferences.removeObject(forKey: "diary.pushRegistered")
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        UIApplication.shared.unregisterForRemoteNotifications()
     }
 
     func disconnect() async {

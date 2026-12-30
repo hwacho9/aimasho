@@ -3,6 +3,8 @@ import { getFirestore, Timestamp, type DocumentReference, type Transaction } fro
 import type { EditActivity } from "./activity.js";
 import { dayField, hash, type Snapshot } from "./domain.js";
 import { activeInvitations, type InvitationRecord } from "./invitations.js";
+import { assertActive } from "./accountGuard.js";
+import { blockSets, hidden, visibleRecipients } from "./moderation.js";
 
 // Separate from the short-lived APNs queue. Store only references. Resolve the
 // title, name and permission to see them from the live books on every request.
@@ -58,10 +60,11 @@ export function nextHistory(items: Entry[], changes: Change[], now: number): Ent
   return result.slice(0, limit);
 }
 
-function saveHistory(tx: Transaction, ref: DocumentReference, items: Entry[]) {
+export function saveHistory(tx: Transaction, ref: DocumentReference, items: Entry[]) {
   // Reads and writes prune the history even when Firestore TTL isn't configured.
   if (!items.length) tx.delete(ref);
-  else tx.set(ref, { items, expiresAt: Timestamp.fromMillis(Math.max(...items.map(expiry)) * 1000) });
+  else tx.set(ref, { items, personHashes: [...new Set(items.map(item => item.personHash))],
+    expiresAt: Timestamp.fromMillis(Math.max(...items.map(expiry)) * 1000) });
 }
 
 // Always called after validation and before the first transaction write. One
@@ -111,8 +114,8 @@ export async function recordEdit(tx: Transaction, activity: EditActivity, uid: s
 
 export async function recordPhoto(tx: Transaction, book: Snapshot, uid: string, photoID: string, dayOffset?: number) {
   const change: Change = { kind: "photo", diaryID: book.id, ...dayField(dayOffset), personHash: hash(uid), photoIDs: [photoID] };
-  const peers = book.members.filter(member => member.uid !== uid);
-  const latest = await record(tx, new Map(peers.map(member => [hash(member.uid), [change]])));
+  const peers = await visibleRecipients(tx, book, book.members.filter(member => member.uid !== uid).map(member => hash(member.uid)));
+  const latest = await record(tx, new Map(peers.map(id => [id, [change]])));
   // Only the first upload in each recipient's batch starts a push. Someone
   // joining mid-batch can still get their own first alert.
   return [...latest].filter(([, entry]) => entry.photoIDs?.length === 1).map(([owner]) => owner);
@@ -163,9 +166,11 @@ export function visibleActivity(item: Entry, uid: string, books: Map<string, Sum
 export async function activityHistory(uid: string, multiDay: boolean) {
   const db = getFirestore();
   return db.runTransaction(async tx => {
+    await assertActive(tx, uid);
     const ref = history().doc(hash(uid));
     const stored = ((await tx.get(ref)).get("items") ?? []) as Entry[];
     const recent = nextHistory(stored, [], seconds());
+    const { outgoing, either } = await blockSets(tx, uid);
     const ids = new Set(recent.map(item => item.diaryID));
     const pendingIDs = new Set<string>();
     const photoBooks = new Set<string>();
@@ -184,7 +189,7 @@ export async function activityHistory(uid: string, multiDay: boolean) {
       for (const doc of docs) {
         const book = doc.data() as Summary | undefined;
         // Deleted diary markers have no members.
-        if (book?.members) books.set(doc.id, book);
+        if (book?.members && !hidden(book, outgoing)) books.set(doc.id, book);
       }
     }
     const waiting = new Map<string, Pending>();
@@ -194,6 +199,9 @@ export async function activityHistory(uid: string, multiDay: boolean) {
     }
     const keep: Entry[] = [];
     const items = recent.flatMap(item => {
+      if (either.has(item.personHash)) return [];
+      const book = books.get(item.diaryID);
+      if (book && item.kind === "inviteReceived" && hidden(book, either)) return [];
       const visible = visibleActivity(item, uid, books, waiting);
       if (!visible) return [];
       // Always prune against the full manifest. A legacy reader cannot erase

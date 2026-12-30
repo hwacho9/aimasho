@@ -61,6 +61,12 @@ extension Error {
             #endif
         case .forbidden:
             return lang("이 기기에서 참여 정보를 확인할 수 없어요.", "この端末では参加情報を確認できません。", "We couldn’t verify your membership on this device.")
+        case .sharedAccount:
+            return lang("다른 서비스와 함께 쓰는 계정이라 삭제를 중단했어요. TestFlight 피드백이나 테스트 초대자를 통해 문의해 주세요.",
+                        "ほかのサービスと共用のアカウントのため削除を中止しました。TestFlightのフィードバックまたはテストの招待者にご連絡ください。",
+                        "Deletion stopped because another service uses this account. Contact us through TestFlight feedback or your test inviter.")
+        case .blocked:
+            return lang("차단 설정으로 이 일기를 열 수 없어요.", "ブロック設定により、この日記を開けません。", "This diary is hidden by your block settings.")
         case .albumDeleted:
             return lang("이미 삭제된 앨범이에요.", "このアルバムは削除されました。", "This album has been deleted.")
         case .invalidInvite:

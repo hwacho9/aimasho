@@ -5,13 +5,55 @@ import SwiftUI
     @Published var savingFailed = false
     @Published private(set) var unreadable = false
     private let disk: DiaryDisk
-    let service: (any DiaryService)?
+    private let configuredService: (any DiaryService)?
+    private let consentPreferences: UserDefaults?
+    @Published private(set) var consentReceipt: DiaryConsentReceipt?
+
+    // All diary traffic, including background refresh and anonymous sign-up,
+    // goes through this accessor. Account removal and local credential checks
+    // must still work when the user declines updated terms.
+    var requiresConsent: Bool {
+        configuredService != nil && consentPreferences != nil &&
+            consentReceipt?.isCurrent(for: appleAccount?.uid) != true
+    }
+    var service: (any DiaryService)? { requiresConsent ? nil : configuredService }
+    var accountService: FirebaseDiaryService? { configuredService as? FirebaseDiaryService }
+
+    func acceptConsent() {
+        guard let consentPreferences, requiresConsent else { return }
+        let receipt = DiaryConsentReceipt(appleUID: appleAccount?.uid)
+        receipt.save(in: consentPreferences)
+        consentReceipt = receipt
+    }
+
+    func bindConsent(to uid: String) {
+        guard let consentPreferences, var receipt = consentReceipt,
+              receipt.isCurrent(for: appleAccount?.uid) else { return }
+        receipt.appleUID = uid
+        receipt.save(in: consentPreferences)
+        consentReceipt = receipt
+    }
+
+    func clearConsent() {
+        consentPreferences?.removeObject(forKey: DiaryConsentReceipt.key)
+        consentReceipt = nil
+    }
+
     let syncDriver = DiarySyncDriver()
     @Published var invitationBookID: UUID?
     private var pendingChecks: [UUID: Date] = [:]
     @Published var appleAccount: AppleAccount? {
-        didSet { if oldValue != appleAccount { loadAvatar() } }
+        didSet {
+            if oldValue != appleAccount {
+                loadAvatar()
+                loadBlockCache()
+            }
+        }
     }
+    @Published var blockedUsers: [SharedMember] = []
+    @Published var deniedDiaryIDs: Set<UUID> = []
+    var blockGeneration = 0
+    var changingBlocks = false
     @Published var avatars: [Int: DiaryAvatar] = [:]
     @Published var avatarPending = false
     var avatarGeneration = 0
@@ -19,6 +61,7 @@ import SwiftUI
     @Published var accountBusy = false
     @Published var restoringBooks = false
     @Published var indexNeedsRetry = false
+    @Published var deletionNotice: DiaryDeletionReceipt?
     var restoreCursor: UUID?
     var needsCredentialCheck = false
     @Published var syncIssues: [UUID: DiaryServiceError] = [:]
@@ -33,8 +76,11 @@ import SwiftUI
     }()
 
     init(disk: DiaryDisk = DiaryDisk(url: URL.applicationSupportDirectory.appendingPathComponent("Aimasho/diaries.json")),
-         service: (any DiaryService)? = FirebaseDiaryService.configured()) {
-        self.service = service
+         service: (any DiaryService)? = FirebaseDiaryService.configured(),
+         consentPreferences: UserDefaults? = .diaryPreferences) {
+        self.configuredService = service
+        self.consentPreferences = consentPreferences
+        consentReceipt = consentPreferences.flatMap(DiaryConsentReceipt.load)
         self.disk = disk
         do {
             archive = try Self.read(disk) ?? DiaryArchive(books: Self.showsTestSamples ? DiaryBook.samples : [])
@@ -43,6 +89,7 @@ import SwiftUI
             unreadable = true
         }
         loadAvatar()
+        loadBlockCache()
     }
 
     private static func read(_ disk: DiaryDisk) throws -> DiaryArchive? {
@@ -57,7 +104,10 @@ import SwiftUI
             if let saved = try Self.read(disk) {
                 let previousUID = avatarOwnerID
                 archive = saved
-                if previousUID != avatarOwnerID { loadAvatar() }
+                if previousUID != avatarOwnerID {
+                    loadAvatar()
+                    loadBlockCache()
+                }
                 unreadable = false
             }
         } catch { unreadable = true }
@@ -91,7 +141,8 @@ import SwiftUI
     func refreshPendingInvites(uid: String) async {
         guard let client = service as? any DiaryInvitationService, uid == avatarOwnerID else { return }
         let targets = archive.books.filter {
-            $0.sharing?.pendingInvites != nil && $0.sharing?.userID == uid && $0.sharing?.isOwner == true
+            $0.sharing?.pendingInvites != nil && $0.sharing?.userID == uid &&
+                $0.sharing?.isOwner == true && !isHiddenByBlock($0)
         }.sorted { (pendingChecks[$0.id] ?? .distantPast) < (pendingChecks[$1.id] ?? .distantPast) }
         for target in targets.prefix(4) {
             guard !Task.isCancelled, uid == avatarOwnerID, sharingAvailable, !accountBusy else { return }
@@ -127,6 +178,7 @@ import SwiftUI
                     DiaryProfile.cacheAvatar(avatars[0], uid: nil, pending: false)
                 }
                 loadAvatar(linkGuest: previousUID == nil && appleAccount == nil)
+                loadBlockCache()
             }
             if changed { syncDriver.wake(self) }
             previous.subtracting(retained).forEach(PhotoFiles.remove)
@@ -139,7 +191,8 @@ import SwiftUI
 
     @discardableResult
     func update(_ change: (inout DiaryBook) -> Void) -> Bool {
-        commit { $0.update(change) }
+        guard archive.current.map(isHiddenByBlock) != true else { return false }
+        return commit { $0.update(change) }
     }
 
     func editPrivateAlbum(_ id: UUID, title: String, date: Date, people: [Int], place: String? = nil) -> Bool {
@@ -173,7 +226,7 @@ import SwiftUI
                               place: DiaryPlace.normalized(draft.place), dayOffset: offset == 0 ? nil : offset)
         }
         let people = target?.sharing == nil ? (target?.people ?? (day == nil ? nil : [0])) : [0]
-        guard let first = incoming.first, let people,
+        guard let first = incoming.first, let people, target.map(isHiddenByBlock) != true,
               target?.sharing == nil || (target?.photos.count ?? 0) + incoming.count <= 200,
               incoming.allSatisfy({ people.contains($0.person) && (0..<1440).contains($0.minute)
                   && DiaryTimeline.isValid(dayOffset: $0.dayOffset) && DiaryPlace.isValid($0.place) }),

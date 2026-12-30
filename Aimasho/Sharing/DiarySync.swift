@@ -266,7 +266,7 @@ extension DiaryStore {
     }
 
     func book(_ id: UUID) -> DiaryBook? {
-        archive.books.first { $0.id == id }
+        archive.books.first { $0.id == id && !isHiddenByBlock($0) }
     }
 
     private func ownedAlbum(_ original: DiaryBook) throws -> (any DiaryAlbumService, SharedBinding) {
@@ -384,6 +384,14 @@ extension DiaryStore {
               user == shared.userID else { throw DiaryServiceError.forbidden }
         do {
             try await synchronize(book, shared: shared, using: service, wait: wait)
+        } catch DiaryServiceError.blocked {
+            // Another device blocked a member. A stale snapshot might not even
+            // include that person yet. Keep local edits and stop the listener.
+            guard avatarOwnerID == shared.userID else { return }
+            if !isHiddenByBlock(book) {
+                rememberBlockedDiary(id, uid: shared.userID)
+                try? await refreshBlockedUsers()
+            }
         } catch DiaryServiceError.albumDeleted {
             try removeDeletedAlbum(id, uid: user)
         }
@@ -447,6 +455,15 @@ extension DiaryStore {
                acknowledging edit: SharedEdit? = nil, activityUID expected: String? = nil) async throws -> Bool {
         guard let service, state.members.contains(where: { $0.uid == user }),
               state.members.count <= 8, state.photos.count <= 200 else { throw DiaryServiceError.invalidResponse }
+        // A delayed join may still contain a shorter membership list. Never
+        // replace a hidden book or its pending edits with that old response.
+        func checkVisibility() throws {
+            guard !isBlocked(state, uid: user),
+                  !archive.books.contains(where: { $0.id == state.id && isHiddenByBlock($0) }) else {
+                throw DiaryServiceError.blocked
+            }
+        }
+        try checkVisibility()
         let prior = book(state.id)
         guard prior == nil ? joining : prior?.sharing?.userID == user else { throw DiaryServiceError.forbidden }
         let known = Set((prior?.photos ?? []).map(\.id)).union(prior?.pendingPhotoRemovals ?? [])
@@ -469,6 +486,7 @@ extension DiaryStore {
             guard user == expected, expected == activityUID else { throw DiaryServiceError.authentication }
         }
         // Re-read after awaits to keep any shots or decorations added during download.
+        try checkVisibility()
         let local = book(state.id)
         guard joining || local != nil else { return false }
         if (local?.sharing?.base.revision ?? -1) > state.revision { return false }
@@ -548,6 +566,14 @@ extension DiaryStore {
         retryAfter.removeAll()
         wake(store)
     }
+
+    func refreshAfterUnblocking(_ ids: Set<UUID>, store: DiaryStore) {
+        for id in ids where store.book(id) != nil {
+            retryAfter[id] = nil
+            if !refresh.contains(id) { refresh.append(id) }
+        }
+        wake(store)
+    }
     private var worker: Task<Void, Never>?
     private var retryAfter: [UUID: Date] = [:]
     private var refresh: [UUID] = []
@@ -555,7 +581,7 @@ extension DiaryStore {
 
     func observe(_ store: DiaryStore, foreground: Bool, focus: UUID?) {
         if foreground && !self.foreground {
-            refresh = store.archive.books.filter { $0.sharing != nil }.prefix(6).map(\.id)
+            refresh = store.visibleArchive.books.filter { $0.sharing != nil }.prefix(6).map(\.id)
             retryAfter.removeAll()
         }
         self.foreground = foreground
@@ -575,7 +601,7 @@ extension DiaryStore {
         worker = Task { [weak store] in
             defer { self.worker = nil }
             while foreground, let store, !Task.isCancelled {
-                let books = store.archive.books.filter { $0.sharing != nil }
+                let books = store.visibleArchive.books.filter { $0.sharing != nil }
                 let ready = books.filter { (retryAfter[$0.id] ?? .distantPast) <= Date() }
                 let pending = ready.first { $0.hasPendingEdits }?.id
                 let visible = ready.first { $0.id == focus }?.id

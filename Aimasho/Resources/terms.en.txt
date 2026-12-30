@@ -1,0 +1,26 @@
+DiaryRoll beta terms
+These terms explain how to use DiaryRoll and what you and other contributors can expect during testing. Creating, decorating, sharing and exporting photo diaries are currently free. Data charges may apply. The distribution platform’s license terms apply to the app.
+
+Private diaries and accounts
+Private diaries stay on this device and cannot be restored from an account. Previewing an invitation in the app or sharing may create a guest account. Linking Apple on a supported device lets you restore synced shared diaries. Without a link, losing your device or credentials may mean losing access.
+
+Before you invite
+Starting to share can save the diary on the server even if delivery fails or the invitee declines. Only the creator can issue invitations. Anyone who receives a link or QR code can see the title and member count and may join. Links are reusable for 24 hours. The eight places include the creator and pending direct invitations. Do not forward invitations without permission.
+
+Editing together
+New members can see previous photos, notes, places, member names and pictures. Existing access continues when a link expires. Members can change the photo order and page locations. You can delete your own photos. Only the creator can delete a shared diary for everyone.
+
+Rights to photos and text
+Original rights holders keep their rights. For as long as needed to collaborate and sync, you give DiaryRoll nonexclusive permission to copy, resize, store, transfer and show shared material to members. This does not authorize advertising use. Obtain permission before sharing or exporting other people’s images, writing or locations.
+
+Prohibited conduct and reports
+Harassment, threats, hate speech, impersonation, child sexual abuse material, nonconsensual intimate images, privacy or copyright violations, unauthorized access and spam are prohibited. In Settings → Report and block, select a diary member and send a reason. The operator may review reports and restrict content or accounts when needed. Reporting and blocking are separate actions.
+
+Blocking and unblocking
+Blocking hides all diaries you share with that person from your view and restricts related alerts and invitations between you. Existing members can still see the diary. Blocking does not remove a member or erase shared material. Unblock in the same menu to see diaries with no other blocked members. Unsent edits may sync again.
+
+Deleting your account
+Choose Settings → Delete account and confirm permanent deletion. Verify with the same Apple Account if linked. Diaries you created for sharing are deleted for all members. Photos and notes you added to other diaries are removed. Private diaries remain on this device. Shared titles, stickers, page locations, originals and exported copies may remain. Other devices update on sync. Signing out or uninstalling does not delete an account.
+
+Changes and questions
+Maintenance or outages may delay sync. Keep originals you need. Check the app or beta release notes for changes. Your statutory consumer rights and remedies remain in effect. For questions or appeals, send beta feedback for DiaryRoll in TestFlight or contact the person who invited you to test.

@@ -70,6 +70,196 @@ final class DiaryServiceTests: XCTestCase {
         XCTAssertEqual(items.first { $0.name == "id_token" }?.value, proof.identityToken)
     }
 
+    func testDeletionPreviewNeverCreatesANewGuestOrUsesAnotherUID() async throws {
+        let credentials = TestCredentials()
+        let http = ScriptedDiaryHTTP([refresh])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let saved = try await service.hasSavedAccount()
+        XCTAssertFalse(saved)
+        do {
+            _ = try await service.deletionAccount(expectedUID: nil)
+            XCTFail("Preview must not create an anonymous account")
+        } catch DiaryServiceError.authentication {}
+        let empty = await http.requests
+        XCTAssertTrue(empty.isEmpty)
+        await credentials.save("guest-refresh")
+        let account = try await service.deletionAccount(expectedUID: "u1")
+        XCTAssertEqual(account, DiaryDeletionAccount(uid: "u1", appleUser: nil))
+        do {
+            _ = try await service.deletionAccount(expectedUID: "someone-else")
+            XCTFail("A restored diary must not authorize another UID")
+        } catch DiaryServiceError.authentication {}
+        let requests = await http.requests
+        XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/token"])
+    }
+
+    func testDeletionRetriesOnlyTheSameAuthenticatedRequestAndRetainsAReceipt() async throws {
+        let credentials = TestCredentials("guest-refresh")
+        let http = ScriptedDiaryHTTP([refresh, (503, "{}"), (200, #"{"deleted":true}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let account = try await service.deletionAccount(expectedUID: "u1")
+        let receipt = try await service.deleteAccount(account, verification: nil)
+        XCTAssertEqual(receipt, DiaryDeletionReceipt(uid: "u1", manualRevocation: false))
+        let restored = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let saved = try await restored.deletionReceipt()
+        XCTAssertEqual(saved, receipt)
+        do {
+            _ = try await restored.userID()
+            XCTFail("A deletion receipt is not a refresh token")
+        } catch DiaryServiceError.authentication {}
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 3)
+        for request in requests.dropFirst() {
+            XCTAssertEqual(request.url?.lastPathComponent, "deleteDiaryAccount")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer second")
+            let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+            XCTAssertEqual(body, ["action": "deleteAccount"])
+        }
+    }
+
+    func testDeletionRelaunchReplaysAnUncertainRequestWithItsOriginalIdentity() async throws {
+        for status in [200, 409] {
+            let lastReply = status == 200 ? #"{"deleted":true}"# : #"{"error":"shared-account"}"#
+            let credentials = TestCredentials("saved")
+            let http = ScriptedDiaryHTTP([refresh, (503, "{}"), (503, "{}"), (status, lastReply)])
+            let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+            let account = try await service.deletionAccount(expectedUID: "u1")
+            do {
+                _ = try await service.deleteAccount(account, verification: nil)
+                XCTFail("Two failed responses cannot authorize local cleanup")
+            } catch DiaryServiceError.unavailable {}
+            let pending = try DiaryDeletionReceipt.read(await credentials.load())
+            XCTAssertEqual(pending?.pending?.token, "second")
+            let restored = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+            if status == 200 {
+                let receipt = try await restored.deletionReceipt()
+                XCTAssertEqual(receipt, DiaryDeletionReceipt(uid: "u1", manualRevocation: false))
+            } else {
+                do {
+                    _ = try await restored.deletionReceipt()
+                    XCTFail("A definitive rejection must preserve the old account")
+                } catch DiaryServiceError.sharedAccount {}
+                let previous = try await credentials.load()
+                XCTAssertEqual(previous, "rotated")
+            }
+            let requests = await http.requests
+            XCTAssertEqual(requests.count, 4)
+            for request in requests.dropFirst() {
+                XCTAssertEqual(request.url?.lastPathComponent, "deleteDiaryAccount")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer second")
+            }
+        }
+    }
+
+    func testAppleDeletionRequiresNewProofBoundToTheStoredAppleAndFirebaseUsers() async throws {
+        let saved = try AppleSession(uid: "u1", user: proof.user, refresh: "apple-refresh").encoded()
+        let credentials = TestCredentials(saved)
+        let http = ScriptedDiaryHTTP([appleReply(uid: "someone-else")])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let account = try await service.deletionAccount(expectedUID: "u1")
+        XCTAssertEqual(account.appleUser, proof.user)
+        let wrong = AppleProof(user: "another-apple-id", identityToken: proof.identityToken, nonce: proof.nonce)
+        for check in [nil, DiaryAppleVerification(proof: wrong, code: "code"),
+                      DiaryAppleVerification(proof: proof, code: "code")] {
+            do {
+                _ = try await service.deleteAccount(account, verification: check)
+                XCTFail("Missing or mismatched credentials should stop before revocation and deletion")
+            } catch AppleLoginError.conflict {}
+        }
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 1)
+        try verifyAppleRequest(XCTUnwrap(requests.first), recovery: true)
+        let unchanged = try await credentials.load()
+        XCTAssertEqual(unchanged, saved)
+    }
+
+    func testAppleDeletionRefusesToRevokeOrDeleteAnAccountSharedWithAnotherService() async throws {
+        let saved = try AppleSession(uid: "u1", user: proof.user, refresh: "apple-refresh").encoded()
+        let credentials = TestCredentials(saved)
+        let http = ScriptedDiaryHTTP([appleReply(), (409, #"{"error":"shared-account"}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let account = try await service.deletionAccount(expectedUID: "u1")
+        do {
+            _ = try await service.deleteAccount(account, verification: .init(proof: proof, code: "one-time-code"))
+            XCTFail("A shared project account must not be deleted")
+        } catch DiaryServiceError.sharedAccount {}
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 2)
+        let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(requests.last?.httpBody))
+        XCTAssertEqual(body, ["action": "checkDeletion"])
+        let unchanged = try await credentials.load()
+        XCTAssertEqual(unchanged, saved)
+    }
+
+    func testAppleDeletionUsesFreshNonceAndRevokesTheOneTimeCodeBeforeDeleting() async throws {
+        for status in [200, 400] {
+            let session = AppleSession(uid: "u1", user: proof.user, refresh: nil)
+            let credentials = TestCredentials(try session.encoded())
+            let http = ScriptedDiaryHTTP([appleReply(), (200, #"{"allowed":true}"#), (status, "{}"),
+                                          (200, #"{"deleted":true}"#)])
+            let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+            let account = try await service.deletionAccount(expectedUID: "u1")
+            let verification = DiaryAppleVerification(proof: proof, code: "one-time-code")
+            let receipt = try await service.deleteAccount(account, verification: verification)
+            XCTAssertEqual(receipt, DiaryDeletionReceipt(uid: "u1", manualRevocation: status != 200))
+            let requests = await http.requests
+            XCTAssertEqual(requests.count, 4)
+            try verifyAppleRequest(XCTUnwrap(requests.first), recovery: true)
+            let check = try XCTUnwrap(requests.dropFirst().first)
+            XCTAssertEqual(check.url?.lastPathComponent, "deleteDiaryAccount")
+            XCTAssertEqual(check.httpMethod, "POST")
+            XCTAssertEqual(check.value(forHTTPHeaderField: "Authorization"), "Bearer apple-id")
+            let preflight = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(check.httpBody))
+            XCTAssertEqual(preflight, ["action": "checkDeletion"])
+            let revoke = try XCTUnwrap(requests.dropFirst(2).first)
+            XCTAssertEqual(revoke.url?.path, "/v2/accounts:revokeToken")
+            let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(revoke.httpBody))
+            XCTAssertEqual(body, ["providerId": "apple.com", "tokenType": "3", "token": verification.code,
+                                  "idToken": "apple-id"])
+            let deletion = try XCTUnwrap(requests.last)
+            XCTAssertEqual(deletion.url?.lastPathComponent, "deleteDiaryAccount")
+            XCTAssertEqual(deletion.value(forHTTPHeaderField: "Authorization"), "Bearer apple-id")
+            let request = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(deletion.httpBody))
+            XCTAssertEqual(request, ["action": "deleteAccount"])
+        }
+    }
+
+    @MainActor
+    func testDeletionCleanupResumesFromReceiptAndKeepsPrivateBooksWithoutAnotherNetworkCall() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = DiaryDisk(url: root.appendingPathComponent("diary.json"))
+        let uid = UUID().uuidString
+        let receipt = DiaryDeletionReceipt(uid: uid, manualRevocation: true)
+        let credentials = TestCredentials(try receipt.encoded())
+        let http = ScriptedDiaryHTTP([])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let shared = try cached(snapshot(owner: uid))
+        var personal = DiaryBook(title: "Keep", date: Date(timeIntervalSince1970: 1_770_000_000), people: [0])
+        personal.edit(10) { $0.notes = [DiaryNote(person: 0, body: "Private")] }
+        try disk.save(DiaryArchive(books: [shared, personal]))
+        let store = DiaryStore(disk: disk, service: service)
+        store.rememberBlockedDiary(shared.id, uid: uid)
+        store.invitationBookID = shared.id
+        DiaryProfile.cache("Name", uid: uid)
+        DiaryProfile.cacheAvatar(DiaryAvatar(preset: "avatar-0"), uid: uid, pending: true)
+        try await store.resumeAccountCleanup()
+        XCTAssertEqual(store.archive.books, [personal])
+        XCTAssertEqual(try disk.load()?.books, [personal])
+        XCTAssertEqual(store.deletionNotice, receipt)
+        XCTAssertNil(store.invitationBookID)
+        XCTAssertNil(store.avatarOwnerID)
+        XCTAssertNil(DiaryProfile.cachedName(uid: uid))
+        XCTAssertNil(DiaryProfile.cachedAvatar(uid: uid).avatar)
+        XCTAssertNil(UserDefaults.diaryPreferences.data(forKey: "diary.blocked.\(uid)"))
+        let cleared = try await credentials.load()
+        XCTAssertNil(cleared)
+        try await store.resumeAccountCleanup()
+        let requests = await http.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
     func testNotificationTokenRegistrationAndExplicitOptOutAreBoundToTheSameUser() async throws {
         let http = ScriptedDiaryHTTP([signup, (200, #"{"registered":true}"#), (200, #"{"registered":false}"#)])
         let client = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
@@ -924,6 +1114,62 @@ extension DiaryServiceTests {
     }
 
     @MainActor
+    func testUnblockRestoresAppleDiarySkippedOnAnotherDevice() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        var remote = snapshot()
+        remote.members.append(SharedMember(uid: "peer", name: "Ren"))
+        let directory = directoryReply([remote.id])
+        let read = (200, String(decoding: try JSONEncoder().encode(remote), as: UTF8.self))
+        let http = ScriptedDiaryHTTP([appleReply(), (200, #"{"blocked":[{"uid":"peer","name":"Ren"}]}"#),
+                                      directory, (410, #"{"error":"blocked"}"#), (200, #"{"blocked":[]}"#),
+                                      directory, read])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        defer { store.clearBlockCache(uid: remote.owner) }
+        try await store.connectApple(proof, mode: .signIn)
+        try await store.refreshBlockedUsers()
+        let restored = try await store.restoreAppleBooks()
+        XCTAssertEqual(restored, 0)
+        XCTAssertFalse(store.indexNeedsRetry)
+        XCTAssertTrue(store.archive.books.isEmpty)
+        try await store.changeBlock(targetUID: "peer", uid: remote.owner, in: nil)
+        XCTAssertEqual(store.book(remote.id)?.sharing?.base, remote)
+        XCTAssertFalse(store.indexNeedsRetry)
+    }
+
+    @MainActor
+    func testSignOutOfBlockedDiarySavesOnlyUnsentContributions() async throws {
+        let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: disk.url) }
+        var snapshot = snapshot()
+        snapshot.members.append(SharedMember(uid: "peer", name: "Ren"))
+        snapshot.scenes = [SharedScene(hour: 9, title: "Shared title", notes: [], stickers: [])]
+        var book = try DiaryBook.reconciled(snapshot, userID: snapshot.owner, people: ["u1": 0, "peer": 4],
+                                            sources: [:], local: nil)
+        book.edit(10) { $0.notes = [DiaryNote(person: 0, body: "Offline")] }
+        try disk.save(DiaryArchive(books: [book]))
+        let http = ScriptedDiaryHTTP([refresh, (200, #"{"blocked":[{"uid":"peer","name":"Ren"}]}"#),
+                                      (200, #"{"writeResults":[{}]}"#), directoryReply([book.id])])
+        let saved = try AppleSession(uid: "u1", user: proof.user, refresh: "apple-refresh").encoded()
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(saved), http: http)
+        let store = DiaryStore(disk: disk, service: service)
+        defer { store.clearBlockCache(uid: snapshot.owner) }
+        store.appleAccount = try await service.appleAccount()
+        try await store.refreshBlockedUsers()
+        XCTAssertTrue(store.hasHiddenPendingEdits)
+        try await store.disconnectApple()
+        let draft = try XCTUnwrap(store.archive.current)
+        XCTAssertNil(draft.sharing)
+        XCTAssertNotEqual(draft.title, snapshot.title)
+        XCTAssertEqual(draft.people, [0])
+        XCTAssertNil(draft.scenes[9])
+        XCTAssertEqual(draft.scene(at: 10).notes.map(\.body), ["Offline"])
+        XCTAssertEqual(try disk.load()?.books, [draft])
+        XCTAssertFalse(store.hasHiddenPendingEdits)
+    }
+
+    @MainActor
     func testStoreLinksGuestRestoresSharedBooksAndKeepsActivePrivateDiaryOnSignOut() async throws {
         let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: disk.url) }
@@ -1065,6 +1311,152 @@ extension DiaryServiceTests {
 }
 
 extension DiaryServiceTests {
+    @MainActor
+    private func consentFixture() throws -> (DiaryDisk, UserDefaults) {
+        let suite = "DiaryConsentTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+        return (DiaryDisk(url: url), defaults)
+    }
+
+    @MainActor
+    func testConsentPreventsGuestSignupAndPreviewUntilAcceptedAndSurvivesRestart() async throws {
+        let (disk, defaults) = try consentFixture()
+        let personal = DiaryBook(title: "Private", date: .now, people: [0])
+        try disk.save(DiaryArchive(books: [personal]))
+        let preview = DiaryPreview(id: UUID(), title: "Trip", memberCount: 2, joined: false, redeemed: false,
+                                   expiresAt: 2_100_000_000)
+        let reply = String(decoding: try JSONEncoder().encode(preview), as: UTF8.self)
+        let http = ScriptedDiaryHTTP([signup, (200, reply)])
+        let credentials = TestCredentials()
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(store.requiresConsent)
+        XCTAssertNil(store.service)
+        XCTAssertEqual(store.visibleArchive.current?.id, personal.id)
+        let token = String(repeating: "a", count: 43)
+        let operations: [@MainActor () async throws -> Void] = [
+            { _ = try await store.previewShared(token: token) },
+            { _ = try await store.joinShared(token: token, name: "Alex") },
+            { _ = try await store.createShared(title: "Trip", date: .now, name: "Alex") },
+            { try await store.enableSharing(personal, name: "Alex") }
+        ]
+        for operation in operations {
+            do {
+                try await operation()
+                XCTFail("Sharing must wait for consent")
+            } catch DiaryServiceError.notConfigured {}
+        }
+        let before = await http.requests
+        XCTAssertTrue(before.isEmpty)
+        let tokenBefore = try await credentials.load()
+        XCTAssertNil(tokenBefore)
+        XCTAssertNil(store.consentReceipt)
+
+        store.acceptConsent()
+        let receipt = try XCTUnwrap(store.consentReceipt)
+        XCTAssertNil(receipt.appleUID)
+        XCTAssertEqual(receipt.termsVersion, DiaryConsentReceipt.terms)
+        XCTAssertEqual(receipt.collectionVersion, DiaryConsentReceipt.collection)
+        let restored = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertFalse(restored.requiresConsent)
+        XCTAssertEqual(restored.consentReceipt, receipt)
+        let result = try await restored.previewShared(token: token)
+        XCTAssertEqual(result, preview)
+        let requests = await http.requests
+        XCTAssertEqual(requests.map { $0.url?.lastPathComponent }, ["accounts:signUp", "sharedDiary"])
+        XCTAssertEqual(restored.archive.books.map(\.id), [personal.id])
+    }
+
+    @MainActor
+    func testConsentFollowsAppleSignInButDoesNotAuthorizeAnotherAccountOrSurviveSignOut() async throws {
+        let (disk, defaults) = try consentFixture()
+        let http = ScriptedDiaryHTTP([appleReply()])
+        let credentials = TestCredentials()
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        do {
+            try await store.connectApple(proof, mode: .signIn)
+            XCTFail("Apple sign-in must wait for consent")
+        } catch AppleLoginError.busy {}
+        XCTAssertNil(store.appleAccount)
+        XCTAssertFalse(store.accountBusy)
+        let before = await http.requests
+        XCTAssertTrue(before.isEmpty)
+        store.acceptConsent()
+        let original = try XCTUnwrap(store.consentReceipt)
+        try await store.connectApple(proof, mode: .signIn)
+        XCTAssertFalse(store.requiresConsent)
+        XCTAssertEqual(store.consentReceipt?.appleUID, "u1")
+        XCTAssertEqual(store.consentReceipt?.acceptedAt, original.acceptedAt)
+
+        let restored = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(restored.requiresConsent, "An Apple receipt cannot authorize a guest")
+        restored.appleAccount = AppleAccount(uid: "other", user: "other-apple", needsLogin: false)
+        XCTAssertTrue(restored.requiresConsent)
+        XCTAssertNil(restored.service)
+        restored.appleAccount = try await service.appleAccount()
+        XCTAssertFalse(restored.requiresConsent)
+        try await restored.disconnectApple()
+        XCTAssertNil(restored.consentReceipt)
+        let next = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(next.requiresConsent)
+        XCTAssertNil(next.consentReceipt)
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 1)
+        try verifyAppleRequest(XCTUnwrap(requests.first))
+    }
+
+    @MainActor
+    func testDecliningRenewalDoesNotUploadDiaryIDsOnSignOut() async throws {
+        let (disk, defaults) = try consentFixture()
+        let book = try cached(snapshot())
+        try disk.save(DiaryArchive(books: [book]))
+        let account = AppleSession(uid: "u1", user: proof.user, refresh: "saved")
+        let http = ScriptedDiaryHTTP([])
+        let service = FirebaseDiaryService(backend: backend, credentials: TestCredentials(try account.encoded()), http: http)
+        DiaryConsentReceipt(collectionVersion: "old", appleUID: account.uid).save(in: defaults)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        store.appleAccount = account.account
+        XCTAssertTrue(store.requiresConsent)
+        try await store.disconnectApple()
+        let requests = await http.requests
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertNil(store.consentReceipt)
+        XCTAssertNil(store.appleAccount)
+    }
+
+    @MainActor
+    func testExistingGuestCanDeleteWithoutConsentingToSync() async throws {
+        let (disk, defaults) = try consentFixture()
+        let book = try cached(snapshot())
+        try disk.save(DiaryArchive(books: [book]))
+        let credentials = TestCredentials("guest-refresh")
+        let http = ScriptedDiaryHTTP([refresh, (200, #"{"deleted":true}"#)])
+        let service = FirebaseDiaryService(backend: backend, credentials: credentials, http: http)
+        let store = DiaryStore(disk: disk, service: service, consentPreferences: defaults)
+        XCTAssertTrue(store.requiresConsent)
+        XCTAssertTrue(store.visibleArchive.books.isEmpty)
+        XCTAssertEqual(store.archive.current?.id, book.id)
+        do {
+            try await store.syncOnce(id: book.id)
+            XCTFail("Cached shared diaries must not sync before consent")
+        } catch DiaryServiceError.notConfigured {}
+        let before = await http.requests
+        XCTAssertTrue(before.isEmpty)
+        let client = try XCTUnwrap(store.accountService)
+        let account = try await client.deletionAccount(expectedUID: book.sharing?.userID)
+        try await store.deleteAccount(account, verification: nil)
+        XCTAssertTrue(store.archive.books.isEmpty)
+        XCTAssertNil(store.consentReceipt)
+        let requests = await http.requests
+        XCTAssertEqual(requests.map { $0.url?.lastPathComponent }, ["token", "deleteDiaryAccount"])
+    }
+
     @MainActor
     func testRestoredBooksDoNotStartAnonymousSessionsBeforeAppleRecovery() async throws {
         let disk = DiaryDisk(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))

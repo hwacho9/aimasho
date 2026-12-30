@@ -33,6 +33,7 @@ struct AppleSession: Codable, Sendable {
     private static let prefix = "aimasho.apple.v1:"
 
     static func read(_ saved: String?) throws -> Self? {
+        guard try DiaryDeletionReceipt.read(saved) == nil else { throw DiaryServiceError.authentication }
         guard let saved, saved.hasPrefix(prefix) else { return nil }
         guard let record = try? JSONDecoder().decode(Self.self, from: Data(saved.dropFirst(prefix.count).utf8)),
               !record.uid.isEmpty, !record.user.isEmpty, record.refresh?.isEmpty != true else {
@@ -49,11 +50,11 @@ struct AppleSession: Codable, Sendable {
 extension DiaryBackend {
     var supportsApple: Bool { endpoint.scheme == "https" && endpoint.host == "asia-northeast1-aimasho.cloudfunctions.net" }
 
-    private func accountRequest(_ method: String, payload: [String: Any], http: any DiaryHTTP) async throws -> (Data, Int) {
+    private func accountRequest(_ method: String, version: String = "v1", payload: [String: Any], http: any DiaryHTTP) async throws -> (Data, Int) {
         guard supportsApple, var parts = URLComponents(url: signup, resolvingAgainstBaseURL: false) else {
             throw DiaryServiceError.notConfigured
         }
-        parts.path = "/v1/accounts:\(method)"
+        parts.path = "/\(version)/accounts:\(method)"
         guard let url = parts.url else { throw DiaryServiceError.notConfigured }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = "POST"
@@ -65,6 +66,16 @@ extension DiaryBackend {
         if status == 429 { throw DiaryServiceError.limit }
         if status >= 500 { throw DiaryServiceError.unavailable }
         return (data, status)
+    }
+
+    // Firebase Auth's Apple revocation RPC uses Identity Platform v2. Token type
+    // 3 is the single-use authorization code returned by Sign in with Apple.
+    func revokeApple(code: String, identity: DiaryIdentity, http: any DiaryHTTP) async throws {
+        guard !code.isEmpty else { throw DiaryServiceError.authentication }
+        let (_, status) = try await accountRequest("revokeToken", version: "v2", payload: [
+            "providerId": "apple.com", "tokenType": "3", "token": code, "idToken": identity.token
+        ], http: http)
+        guard status == 200 else { throw DiaryServiceError.authentication }
     }
 
     func profile(as identity: DiaryIdentity, setting name: String?, http: any DiaryHTTP) async throws -> String? {

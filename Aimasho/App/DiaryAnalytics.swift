@@ -205,7 +205,7 @@ private extension DiaryAnalytics.Client {
 #if os(iOS)
 import SwiftUI
 
-private extension Language {
+extension Language {
     var analyticsExplanation: String {
         self("앱 개선을 위해 Google Analytics로 방문한 화면과 사용한 기능, 앱 설치 ID, 대략적인 지역을 수집해요. 일기 내용, 사진, 검색어, 장소 이름은 보내지 않아요.",
              "アプリの改善のため、Google Analytics で閲覧した画面や操作、アプリのインストールID、おおよその地域を収集します。日記の内容、写真、検索語、場所の名前は送りません。",
@@ -213,32 +213,9 @@ private extension Language {
     }
 }
 
-struct DiaryAnalyticsPrompt: ViewModifier {
-    let lang: Language
-    let ready: Bool
-    @ObservedObject private var analytics = DiaryAnalytics.shared
-    @State private var asking = false
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: ready && analytics.needsDecision, initial: true) { _, show in
-                if show { asking = true }
-            }
-            .alert(lang("앱 사용 분석을 허용할까요?", "利用状況の分析を許可しますか？", "Allow app analytics?"),
-                   isPresented: $asking) {
-                Button(lang("허용 안 함", "許可しない", "Don’t allow"), role: .cancel) { analytics.setEnabled(false) }
-                Button(lang("허용", "許可する", "Allow")) { analytics.setEnabled(true) }
-            } message: {
-                Text(lang.analyticsExplanation + "\n\n" +
-                     lang("설정 → 개인정보에서 언제든 바꿀 수 있어요.",
-                          "あとから設定の「プライバシー」で変更できます。",
-                          "Change your choice anytime in Settings → Privacy."))
-            }
-    }
-}
-
 struct DiaryPrivacyButton: View {
     let lang: Language
+    var showStatus = false
     @ObservedObject private var analytics = DiaryAnalytics.shared
     @State private var showing = false
 
@@ -248,9 +225,14 @@ struct DiaryPrivacyButton: View {
             analytics.action(.settingsPrivacy)
             showing = true
         } label: {
-            Label(lang("개인정보", "プライバシー", "Privacy"), systemImage: "hand.raised")
+            if showStatus {
+                LabeledContent(lang("앱 사용 분석", "利用状況の分析", "App analytics"),
+                               value: enabled ? lang("허용", "許可", "On") : lang("꺼짐", "オフ", "Off"))
+            } else {
+                Label(lang("개인정보", "プライバシー", "Privacy"), systemImage: "hand.raised")
+            }
         }
-        .accessibilityIdentifier("settings.privacy")
+        .accessibilityIdentifier(showStatus ? "consent.manageAnalytics" : "settings.privacy")
         .alert(enabled
                ? lang("앱 사용 분석 켜짐", "利用状況の分析はオンです", "App analytics is on")
                : lang("앱 사용 분석 꺼짐", "利用状況の分析はオフです", "App analytics is off"),

@@ -1,5 +1,6 @@
 import { getFirestore, Timestamp, type Transaction } from "firebase-admin/firestore";
 import { dayField, DiaryError, hash, hourKey, type Snapshot } from "./domain.js";
+import { assertActive } from "./accountGuard.js";
 
 const alerts = {
   ko: {
@@ -47,6 +48,7 @@ export async function registerDevice(uid: string, { installation, device }: Regi
   const ref = devices.doc(hash(installation));
   const owner = hash(uid);
   await db.runTransaction(async tx => {
+    await assertActive(tx, uid);
     const current = await tx.get(ref);
     if (!device) {
       if (current.get("owner") === owner) tx.delete(ref);
@@ -100,10 +102,10 @@ export function canReceiveActivity(device: { updatedAt: Timestamp; multiDay?: bo
   return device.updatedAt.toMillis() <= created.toMillis() && (!event.dayOffset || device.multiDay === true);
 }
 
-export function queueDiaryActivity(tx: Transaction, event: DiaryActivity, revision: number) {
+export function queueDiaryActivity(tx: Transaction, event: DiaryActivity, revision: number, actor: string) {
   // Write alongside the validated revision. Never call APNs in a retried transaction.
   const ref = getFirestore().collection("sharedDiaryActivity").doc(event.diaryID + "-" + revision);
-  tx.create(ref, { ...event, created: Timestamp.now() });
+  tx.create(ref, { ...event, actorHash: hash(actor), created: Timestamp.now() });
 }
 
 export function activityPayload(event: DiaryActivity, language: DiaryDevice["locale"]) {

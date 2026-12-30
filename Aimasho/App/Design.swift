@@ -282,6 +282,23 @@ struct ActionPill: ButtonStyle {
     }
 }
 
+struct DiaryHeading: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(.title3, design: .rounded).weight(.heavy))
+            .tracking(-0.55)
+            .accessibilityAddTraits(.isHeader)
+            .background(alignment: .bottom) {
+                Rectangle().fill(Theme.gold.opacity(0.32)).frame(height: 8)
+                    .rotationEffect(.degrees(-2))
+            }
+    }
+}
+
 struct Brand: View {
     nonisolated static let name = "DiaryRoll"
 
@@ -302,6 +319,15 @@ struct Brand: View {
 }
 
 extension View {
+    func diarySettingsForm() -> some View {
+        formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(Theme.paper)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+    }
+
     func diarySheet() -> some View {
         #if os(macOS)
         frame(minWidth: 468, idealWidth: 510, maxWidth: 800, minHeight: 580, idealHeight: 720, maxHeight: 950)

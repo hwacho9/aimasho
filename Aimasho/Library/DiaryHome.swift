@@ -213,20 +213,9 @@ struct DiaryHome: View {
         .frame(minHeight: 57)
     }
 
-    private func heading(_ text: String) -> some View {
-        Text(text)
-            .font(.system(.title3, design: .rounded).weight(.heavy))
-            .tracking(-0.55)
-            .accessibilityAddTraits(.isHeader)
-            .background(alignment: .bottom) {
-                Rectangle().fill(Theme.gold.opacity(0.32)).frame(height: 8)
-                    .rotationEffect(.degrees(-2))
-            }
-    }
-
     private func shortcuts(_ shelves: [CompanionShelf], friends: [Int: String]) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            heading(lang("친구별 사진첩", "友だち別アルバム", "Albums by friend"))
+            DiaryHeading(lang("친구별 사진첩", "友だち別アルバム", "Albums by friend"))
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 9) {
                     ForEach(shelves) { shelf in
@@ -285,7 +274,7 @@ struct DiaryHome: View {
         let cardWidth = single ? width : (width - gap) / (multiple ? 2.18 : 2)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                heading(demo ? lang("예시 일기", "サンプル日記", "Sample diaries") : lang("최근 일기", "最近の日記", "Recent diaries"))
+                DiaryHeading(demo ? lang("예시 일기", "サンプル日記", "Sample diaries") : lang("최근 일기", "最近の日記", "Recent diaries"))
                 Spacer()
                 Button {
                     DiaryAnalytics.shared.action(.homeLibrary)
@@ -377,7 +366,7 @@ struct DiaryHome: View {
         let index = LibraryIndex(books: archive.books, month: month)
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                heading(lang("사진 달력", "写真カレンダー", "Photo calendar"))
+                DiaryHeading(lang("사진 달력", "写真カレンダー", "Photo calendar"))
                 Spacer()
                 if !index.books.isEmpty {
                     Text(lang("일기 \(index.books.count)권", "日記 \(index.books.count)冊",
@@ -405,7 +394,7 @@ struct DiaryHome: View {
     private func memory(_ book: DiaryBook) -> some View {
         let stamp = book.calendarDate().formatted(.dateTime.year().month().day().weekday().locale(lang.locale))
         return VStack(alignment: .leading, spacing: 14) {
-            heading(lang("지난 추억", "思い出をたどる", "Memories"))
+            DiaryHeading(lang("지난 추억", "思い出をたどる", "Memories"))
             Button {
                 DiaryAnalytics.shared.action(.homeMemoryOpen)
                 open(book.id)

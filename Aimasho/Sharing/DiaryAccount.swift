@@ -104,7 +104,7 @@ extension DiaryStore {
         // Refresh just the open book. On the home screen one lookup can cover
         // the same friends across many books. Their icons stay in memory only.
         var seen = Set<String>()
-        for book in archive.books where focus == nil || book.id == focus {
+        for book in visibleArchive.books where focus == nil || book.id == focus {
             guard !Task.isCancelled, generation == avatarGeneration else { return }
             guard let shared = book.sharing, shared.userID == uid, shared.people.count > 1,
                   !Set(shared.people.keys).isSubset(of: seen) else { continue }
@@ -159,16 +159,30 @@ extension DiaryStore {
         DiaryProfile.cache(name, uid: uid)
     }
 
-    var appleClient: FirebaseDiaryService? {
-        guard let client = service as? FirebaseDiaryService, client.supportsApple else { return nil }
+    var appleAccountService: FirebaseDiaryService? {
+        guard let client = accountService, client.supportsApple else { return nil }
         return client
     }
 
+    var appleClient: FirebaseDiaryService? {
+        requiresConsent ? nil : appleAccountService
+    }
+
     var visibleArchive: DiaryArchive {
-        let signedOut = appleAccount?.needsLogin == true
+        let signedOut = requiresConsent || appleAccount?.needsLogin == true
         var visible = archive
         visible.books.removeAll {
-            (!Self.showsTestSamples && $0.isSample) || (signedOut && $0.sharing != nil)
+            (!Self.showsTestSamples && $0.isSample) || (signedOut && $0.sharing != nil) || isHiddenByBlock($0)
+        }
+        if !blockedUsers.isEmpty {
+            // A pending invitation may still be cached when a block arrives
+            // on another device. Omit it from the owner's shelf immediately.
+            let blocked = Set(blockedUsers.map(\.uid))
+            for index in visible.books.indices {
+                guard let pending = visible.books[index].sharing?.pendingInvites else { continue }
+                let allowed = pending.filter { !blocked.contains($0.key) }
+                visible.books[index].sharing?.pendingInvites = allowed.isEmpty ? nil : allowed
+            }
         }
         visible.activeID = visible.current?.id
         return visible
@@ -226,7 +240,8 @@ extension DiaryStore {
             // An already-linked owner can recover, but cannot swap in another UID.
             guard case .link(let uid) = current, mode == .recover(uid: uid) else { throw AppleLoginError.conflict }
         }
-        _ = try await client.authenticateApple(proof, mode: mode)
+        let uid = try await client.authenticateApple(proof, mode: mode)
+        bindConsent(to: uid)
         appleAccount = try await client.appleAccount()
     }
 
@@ -256,7 +271,7 @@ extension DiaryStore {
                 try await apply(state, as: account.uid, joining: true, activate: false)
                 restoreCursor = id
                 restored += 1
-            } catch DiaryServiceError.forbidden, DiaryServiceError.albumDeleted {
+            } catch DiaryServiceError.forbidden, DiaryServiceError.albumDeleted, DiaryServiceError.blocked {
                 restoreCursor = id
                 // A stale index entry must never expose a former member's photos.
                 continue
@@ -267,31 +282,50 @@ extension DiaryStore {
         return restored
     }
 
+    var hasHiddenPendingEdits: Bool {
+        archive.books.contains { isHiddenByBlock($0) && $0.hasPendingEdits }
+    }
+
     func disconnectApple() async throws {
-        guard let client = appleClient, !accountBusy, !unreadable else { throw AppleLoginError.busy }
+        guard let client = appleAccountService, !accountBusy, !unreadable else { throw AppleLoginError.busy }
         accountBusy = true
         defer { accountBusy = false; syncDriver.resume(self) }
         await syncDriver.suspend()
         guard let account = try await client.appleAccount() else { throw DiaryServiceError.authentication }
         let ids = try sharedIDs(for: account.uid)
-        guard !archive.books.contains(where: { $0.hasPendingEdits }) else { throw AppleLoginError.pendingEdits }
+        var awaitingSync: Bool { archive.books.contains { !isHiddenByBlock($0) && $0.hasPendingEdits } }
+        guard !awaitingSync else { throw AppleLoginError.pendingEdits }
         if !ids.isEmpty {
-            _ = try await client.directory(ids: ids, uid: account.uid)
-            guard try sharedIDs(for: account.uid) == ids, !archive.books.contains(where: { $0.hasPendingEdits }) else {
+            // Declining new terms must not upload a list of cached books on logout.
+            if !requiresConsent { _ = try await client.directory(ids: ids, uid: account.uid) }
+            guard try sharedIDs(for: account.uid) == ids, !awaitingSync else {
                 throw AppleLoginError.pendingEdits
             }
             try DiaryLocalPreferences.remember(archive.books, uid: account.uid)
+            // Signing out must never require reconnecting with a blocked
+            // person. Recover only unsent contributions as private drafts.
+            let lang = UserDefaults.diaryPreferences.string(forKey: "diary.language")
+                .flatMap(Language.init(rawValue:)) ?? .system
+            let drafts = archive.books.compactMap { book -> DiaryBook? in
+                guard isHiddenByBlock(book), var draft = book.unsentAlbumDraft() else { return nil }
+                draft.title = lang("미전송 일기", "未送信の日記", "Unsent diary")
+                return draft
+            }
             // Disk failure must not leave a signed-out device showing the last account's cached books.
             guard commit({ library in
                 for id in ids { library.remove(id) }
+                library.books.append(contentsOf: drafts)
+                if library.activeID == nil { library.activeID = library.books.first?.id }
             }) else { throw CocoaError(.fileWriteUnknown) }
         }
         #if os(iOS)
         await DiaryNotifications.shared.disconnect()
         #endif
         try await client.signOutApple(uid: account.uid)
+        clearConsent()
         DiaryProfile.cache(nil, uid: account.uid)
         DiaryProfile.clearAvatar(uid: account.uid)
+        clearBlockCache(uid: account.uid)
         restoreCursor = nil
         appleAccount = nil
         syncIssues.removeAll()
